@@ -138,7 +138,7 @@ bbk-a2-ui-ipc-depth.patch
 # Pair mprotect entry/return on the measured SpringBoard main thread.
 bbk-a2-mprotect-pair.patch
 
-# Observe the original snapshot and container-management service peers.
+# Observe the original snapshot, container-management and preferences service peers.
 bbk-a2-ui-service-peers.patch
 
 # Use native coherent Stackshot plus native checked kcdata iterators for wait owners.

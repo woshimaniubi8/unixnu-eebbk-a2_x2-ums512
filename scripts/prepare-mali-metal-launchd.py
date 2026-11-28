@@ -23,8 +23,10 @@ STATS_ENV='VMG_NO_SHM_STATS'
 # Jobs that must be running before LaunchServices seeds its database:
 # launchd otherwise only spawns them on demand, and the on-demand lookup
 # path never reaches them on this port.
-# The container manager talks to a kernel upcall port that this port does
-# not provide; without it every container lookup from a client hangs.
+# Keep the container manager at its stock upcall setting. M309 showed that
+# --kernel-upcall=no did not change the SpringBoard stall; the symbolicated
+# main-thread stack instead waits for CFPreferences, and CPX@ is generic XPC
+# wire framing rather than evidence of a container-manager request.
 CONTAINER_JOB = '/System/Library/LaunchDaemons/com.apple.containermanagerd.plist'
 
 FORCE_START_JOBS = [
@@ -32,6 +34,11 @@ FORCE_START_JOBS = [
     '/System/Library/LaunchDaemons/com.apple.mobile_installation_proxy.plist',
     '/System/Library/LaunchDaemons/com.apple.installcoordinationd.plist',
     '/System/Library/LaunchDaemons/com.apple.appstored.plist',
+    # M309: _SBSystemAppMain reads a Boolean through CFPreferences and waits
+    # for the system cfprefsd. Its bootstrap lookup is visible, but no daemon
+    # is exec'd; start this service before SpringBoard instead of relying on
+    # the on-demand path that also failed for the installation daemons.
+    '/System/Library/LaunchDaemons/com.apple.cfprefsd.xpc.daemon.system.plist',
 ]
 
 STATS_JOBS=('/System/Library/LaunchDaemons/com.apple.backboardd.plist',
@@ -131,7 +138,7 @@ def prepare(path, remove_job=False):
     if isinstance(container, dict):
         args = container.get('ProgramArguments') or []
         container['ProgramArguments'] = [
-            '--kernel-upcall=no' if a == '--kernel-upcall=yes' else a for a in args]
+            '--kernel-upcall=yes' if a == '--kernel-upcall=no' else a for a in args]
     for job_path in FORCE_START_JOBS:
         entry = desired['LaunchDaemons'].get(job_path)
         if entry is not None:
