@@ -1,6 +1,6 @@
 --- a/osfmk/arm64/sleh.c
 +++ b/osfmk/arm64/sleh.c
-@@ -1973,7 +1973,7 @@
+@@ -1974,7 +1974,7 @@
  
  /* Current-thread, bounded UI IPC evidence. No foreign map activation, thread
   * suspension, fake reply or watchdog-policy modification is performed here. */
@@ -9,7 +9,7 @@
  #define BBK_UI_SLOTS 64
  #define BBK_UI_FRAMES 32
  struct bbk_ui_record {
-@@ -1992,7 +1992,7 @@
+@@ -1993,7 +1993,7 @@
  static _Atomic int bbk_ui_pids[BBK_UI_ROLES];
  static _Atomic uint64_t bbk_ui_main_tids[BBK_UI_ROLES];
  static const char * const bbk_ui_names[BBK_UI_ROLES] = {"SpringBoard", "backboardd", "lsd",
@@ -18,11 +18,11 @@
  static _Atomic int bbk_ui_started, bbk_ui_enabled;
  static unsigned int bbk_ui_dropped[BBK_UI_ROLES], bbk_ui_round;
  static thread_call_t bbk_ui_call;
-@@ -2066,6 +2066,7 @@
+@@ -2067,6 +2067,7 @@
  {
  	for (unsigned int role = 0; role < BBK_UI_ROLES; role++) {
  		if (strcmp(name, bbk_ui_names[role]) != 0) continue;
 +		if (pid != 1 && strcmp(name, "launchd") == 0) continue;
- 		lck_spin_lock(&bbk_ui_lock);
- 		for (unsigned int i = 0; i < BBK_UI_SLOTS; i++) bbk_ui_records[role][i] = (struct bbk_ui_record){0};
- 		bbk_ui_dropped[role] = 0;
+ 		if (os_atomic_load(&bbk_ui_enabled, acquire)) {
+ 			lck_spin_lock(&bbk_ui_lock);
+ 			for (unsigned int i = 0; i < BBK_UI_SLOTS; i++) {
