@@ -66,7 +66,7 @@ bbk_return_empty_scan(id self, SEL _cmd, void *error)
     (void)self; (void)_cmd; (void)error;
     Class set_class = objc_getClass("NSSet");
     if (!set_class) return NULL;
-    return objc_msgSend(set_class, sel_registerName("set"));
+    return ((void *(*)(void *, SEL))objc_msgSend)(set_class, sel_registerName("set"));
 }
 
 static void
