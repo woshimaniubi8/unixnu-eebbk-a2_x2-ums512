@@ -1,0 +1,13 @@
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -4404,6 +4404,10 @@
+ 	}
+ 
+ bad:
++
++	if (error != 0) {
++		printf("M174 spawn-fail: pid=%d err=%d\n", proc_getpid(p), error);
++	}
+ 
+ 	if (error == 0) {
+ 		/* reset delay idle sleep status if set */
