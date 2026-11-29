@@ -554,6 +554,11 @@ jobs:
             -lobjc \
             -o "$GITHUB_WORKSPACE/device/build/bbk-skip-mcm.dylib" \
             "$GITHUB_WORKSPACE/device/scripts/bbk-skip-mcm.c"
+          # dyld refuses to map an unsigned dylib into a platform binary, and an
+          # lsd that cannot load its inserted library never reaches launchd's
+          # bootstrap, which is exactly the m326 hang.  Ad-hoc sign it.
+          codesign --force --sign - "$GITHUB_WORKSPACE/device/build/bbk-skip-mcm.dylib"
+          codesign -d --verbose=2 "$GITHUB_WORKSPACE/device/build/bbk-skip-mcm.dylib" 2>&1 | head -5
 
       - name: Prepare the Data seed
         # The offline OS image has no writable Data volume: the OS window carries
