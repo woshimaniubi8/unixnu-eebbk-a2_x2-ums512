@@ -1,0 +1,35 @@
+--- a/bsd/kern/kern_mman.c
++++ b/bsd/kern/kern_mman.c
+@@ -916,6 +916,21 @@
+ 			goto bad;
+ 		}
+ 
++		static unsigned int bbk_launchd_mmap_count;
++		if (proc_getpid(p) == 1 && bbk_launchd_mmap_count < 64) {
++			char *path = zalloc(ZV_NAMEI);
++			int plen = MAXPATHLEN;
++			unsigned int seq = ++bbk_launchd_mmap_count;
++			if (path) {
++				if (vn_getpath(vp, path, &plen) == 0) {
++					printf("M181 launchd mmap: seq=%u fd=%d len=0x%llx pos=0x%llx prot=0x%x path=%s\n",
++					    seq, fd, (unsigned long long)user_size,
++					    (unsigned long long)file_pos, prot, path);
++				}
++				zfree(ZV_NAMEI, path);
++			}
++		}
++
+ 		result = vm_map_enter_mem_object_control(user_map,
+ 		    &user_addr, user_size,
+ 		    0, vmk_flags,
+@@ -930,6 +945,10 @@
+ 		 * in the event the mapping operation failed due to
+ 		 * lack of space between the address and the map's maximum.
+ 		 */
++		if (proc_getpid(p) == 1 && bbk_launchd_mmap_count <= 64) {
++			printf("M182 launchd mmap-result: result=0x%x addr=0x%llx\n",
++			    result, (unsigned long long)user_addr);
++		}
+ 		if ((result == KERN_NO_SPACE) && ((flags & MAP_FIXED) == 0) && user_addr && (num_retries++ == 0)) {
+ 			user_addr = vm_map_page_size(user_map);
+ 			goto map_file_retry;

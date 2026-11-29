@@ -188,3 +188,7 @@ bbk-a2-port-receiver-trace.patch
 # Capture a full user-mode stack for the system launchd (pid 1 only) alongside
 # the UI peers, so its request-handling wait is symbolized instead of guessed.
 bbk-a2-launchd-stack-trace.patch
+
+# Identify the file behind launchd's blocking PROT_READ|PROT_EXEC mmap and
+# whether vm_map_enter_mem_object_control returns.
+bbk-a2-launchd-mmap-trace.patch
