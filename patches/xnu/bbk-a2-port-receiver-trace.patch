@@ -62,11 +62,11 @@
  	/* don't allow the creation of a circular loop */
  	if (hdr->msgh_bits & MACH_MSGH_BITS_CIRCULAR) {
  		ipc_kmsg_destroy(kmsg, IPC_KMSG_DESTROY_ALL);
-@@ -5366,9 +5407,39 @@
+@@ -5366,9 +5407,45 @@
  		 */
  		ipc_special_reply_port_msg_sent(port);
  
-+		if (bbk_attr_on && hdr->msgh_id >= 0x40000000) {
++		if (bbk_attr_on) {
 +			/* Still locked here: copy scalars only, no printf. */
 +			bbk_msg_id = hdr->msgh_id;
 +			bbk_src_pid = task_pid(current_task());
@@ -77,11 +77,16 @@
 +			bbk_recv_pid = (int)ipc_port_get_receiver_task_locked(port, NULL);
 +			bbk_reply_ptr = (uintptr_t)hdr->msgh_local_port;
 +			bbk_qlen = port->ip_messages.imq_msgcount;
-+			if (bbk_ipc_attr_name[0]) {
-+				bbk_captured = bbk_src_name && strcmp(bbk_src_name, bbk_ipc_attr_name) == 0;
-+			} else {
-+				bbk_captured = (bbk_ipc_attr_pid != 0) ?
-+				    (bbk_src_pid == bbk_ipc_attr_pid) : (bbk_recv_pid != 1);
++			if (bbk_ipc_attr_pid != 0 && bbk_recv_pid == bbk_ipc_attr_pid) {
++				/* M172: everything delivered to the target, replies included. */
++				bbk_captured = 2;
++			} else if (hdr->msgh_id >= 0x40000000) {
++				if (bbk_ipc_attr_name[0]) {
++					bbk_captured = bbk_src_name && strcmp(bbk_src_name, bbk_ipc_attr_name) == 0;
++				} else {
++					bbk_captured = (bbk_ipc_attr_pid != 0) ?
++					    (bbk_src_pid == bbk_ipc_attr_pid) : (bbk_recv_pid != 1);
++				}
 +			}
 +		} else {
 +			bbk_attr_on = 0;
@@ -94,7 +99,8 @@
 +
 +	if (bbk_captured) {
 +		os_atomic_add(&bbk_ipc_attr_shown, 1, relaxed);
-+		printf("M171 port-send: pid=%d tid=%llu id=0x%x dest=0x%llx name=0x%x receiver_pid=%d reply=0x%llx qlen=%u rc=0x%x\n",
++		printf("%s pid=%d tid=%llu id=0x%x dest=0x%llx name=0x%x receiver_pid=%d reply=0x%llx qlen=%u rc=0x%x\n",
++		    (bbk_captured == 2) ? "M172 port-recv" : "M171 port-send",
 +		    bbk_src_pid, (unsigned long long)bbk_src_tid, bbk_msg_id,
 +		    (unsigned long long)bbk_dest_ptr, bbk_recv_name, bbk_recv_pid,
 +		    (unsigned long long)bbk_reply_ptr, bbk_qlen,
