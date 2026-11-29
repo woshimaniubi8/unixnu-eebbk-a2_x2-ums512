@@ -232,3 +232,17 @@ next_action = ["m320 adds M181 launchd mmap path logging and M182 result logging
 completion = ["SpringBoard commits its first scene and the panel leaves the boot logo"]
 limits = ["launchd user symbolication still needs the matching /sbin/launchd binary; the mmap path probe avoids guessing from raw PCs"]
 evidence = [{ kind = "hardware", reference = "build/diag/m319/COM14-921600.log", result = "M93 launchd pid=1 tid=253: trap=197 (mmap), fd=8 len=0x4000 prot=READ|EXEC, repeated unchanged across rounds 3 and 4; eight user frames captured." }]
+
+
+[[area]]
+id = "lsd-container-invalidate"
+status = "sync-container-query-isolated"
+components = ["lsd", "containermanagerd", "SpringBoard"]
+paths = ["patches/xnu/bbk-a2-port-receiver-trace.patch", "patches/xnu/bbk-a2-launchd-mmap-trace.patch"]
+inputs = ["m320 device serial log with M93 launchd/lsd stack sampling and M181/M182 mmap path tracing"]
+procedure = ["Resolve launchd mmap paths and results, then symbolicate SpringBoard and lsd user stacks against the matching 21H461 dyld cache"]
+findings = ["M181/M182 recorded 54 launchd file-backed mmaps and 54 successful results: dyld_shared_cache_arm64 through .51, .dylddata, .dyldlinkedit, then /sbin/launchd. The earlier launchd mmap 'stall' was a slow sequential mapping phase, not a deadlock.", "SpringBoard main at m320 round12 resolves to ___ulock_wait2 via CCSModuleRepository repositoryWithDefaults -> LSApplicationRecord initWithBundleIdentifier:fetchingPlaceholder:error: -> LaunchServices Database Context initialization, reached from SpringBoard initializeSystemServicesBeforeApplicationDidFinishLaunching.", "lsd tid604 resolves to container_invalidate_code_signing_cache -> container_xpc_send_sync_message, called from -[ICLWorkspace enumerateBuiltInSystemContentWithBlock:error:] inside LSServer_LSEnumerateAndRegisterAllBundles and LSDatabaseBuilder createAndSeedLocalDatabase. This is the concrete LS-seeding wait."]
+next_action = ["Use M171 with bbk-ipc-attr-name=lsd (pid changes across boots: 112 in m320, 225 in the next boot) to identify the receiver_pid of lsd's synchronous container_invalidate_code_signing_cache request and whether its reply is delivered.", "If the receiver is containermanagerd and no reply arrives, fix that container service path and verify that LS seeding completes and SpringBoard commits a scene."]
+completion = ["LS seeding completes and SpringBoard commits its first scene, leaving the Apple logo"]
+limits = ["M171 pid filtering is not stable across boots; use process-name filtering introduced for m321"]
+evidence = [{ kind = "hardware", reference = "build/diag/m320/COM14-921600.log", result = "54/54 launchd mmaps returned success; SpringBoard CCSModuleRepository/LSApplicationRecord and lsd container_invalidate_code_signing_cache stacks were fully symbolicated." }]
