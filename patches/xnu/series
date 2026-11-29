@@ -193,3 +193,5 @@ bbk-a2-launchd-stack-trace.patch
 # whether vm_map_enter_mem_object_control returns.
 bbk-a2-launchd-mmap-trace.patch
 
+
+bbk-a2-exec-fail-trace.patch
