@@ -70,6 +70,29 @@ bbk_skip_localization_prewarm(id self, SEL _cmd, void *bundle, void *localizatio
 static int bbk_prewarm_swizzled;
 static int bbk_validation_swizzled;
 static int bbk_empty_scan_swizzled;
+static int bbk_empty_entry_swizzled;
+
+// Force every scanned bundle to produce no record.  If LS still cannot finish,
+// the stall is in initialization rather than in any particular container call.
+static void *
+bbk_return_empty_bundle_entry(id self, SEL _cmd, void *bundle, void *container, void *persona, void *error)
+{
+    (void)self; (void)_cmd; (void)bundle; (void)container; (void)persona; (void)error;
+    return NULL;
+}
+
+static void
+bbk_install_empty_bundle_entry(void)
+{
+    if (bbk_empty_entry_swizzled) return;
+    Class cls = objc_getClass("MILaunchServicesDatabaseGatherer");
+    if (!cls) return;
+    SEL sel = sel_registerName("entryForBundle:inContainer:forPersona:withError:");
+    Method method = class_getClassMethod(cls, sel);
+    if (!method) return;
+    method_setImplementation(method, (IMP)bbk_return_empty_bundle_entry);
+    bbk_empty_entry_swizzled = 1;
+}
 
 // Diagnostic: return an empty scan result instead of walking every bundle.
 // This distinguishes "LS cannot initialize" from "LS is slow on this content".
@@ -143,6 +166,7 @@ bbk_on_image_add(const struct mach_header *mh, intptr_t slide)
     bbk_install_prewarm_skip();
     bbk_install_validation_skip();
     bbk_install_empty_scan();
+    bbk_install_empty_bundle_entry();
 }
 
 __attribute__((constructor))
@@ -152,5 +176,6 @@ bbk_skip_mcm_init(void)
     bbk_install_prewarm_skip();
     bbk_install_validation_skip();
     bbk_install_empty_scan();
+    bbk_install_empty_bundle_entry();
     _dyld_register_func_for_add_image(bbk_on_image_add);
 }
