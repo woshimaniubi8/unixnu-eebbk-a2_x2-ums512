@@ -1,14 +1,14 @@
 --- a/bsd/kern/kern_exec.c
 +++ b/bsd/kern/kern_exec.c
-@@ -5131,6 +5131,12 @@
+@@ -5130,7 +5130,12 @@
+ 	muap.argp = uap->argp;
  	muap.envp = uap->envp;
  	muap.mac_p = USER_ADDR_NULL;
++	char bbk_path[128];
++	int bbk_have = (copyinstr(uap->fname, bbk_path, sizeof(bbk_path), NULL) == KERN_SUCCESS);
  	err = __mac_execve(p, &muap, retval);
-+	if (err != 0) {
-+		char bbk_path[128];
-+		if (copyinstr(uap->fname, bbk_path, sizeof(bbk_path), NULL) == KERN_SUCCESS) {
-+			printf("M173 exec-fail: pid=%d err=%d path=%s\n", proc_pid(p), err, bbk_path);
-+		}
++	if (err != 0 && bbk_have) {
++		printf("M173 exec-fail: pid=%d err=%d path=%s\n", proc_pid(p), err, bbk_path);
 +	}
  
  	return err;
