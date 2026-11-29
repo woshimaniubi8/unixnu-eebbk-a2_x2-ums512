@@ -1,6 +1,6 @@
 --- a/osfmk/ipc/ipc_kmsg.c
 +++ b/osfmk/ipc/ipc_kmsg.c
-@@ -5201,6 +5201,35 @@
+@@ -5201,6 +5201,38 @@
  	return MACH_MSG_SUCCESS;
  }
  
@@ -17,6 +17,8 @@
 +static int bbk_ipc_attr_want = -1;
 +static unsigned int bbk_ipc_attr_shown = 0;
 +static int bbk_ipc_attr_pid = 0;
++static char bbk_ipc_attr_name[16];
++extern int strcmp(const char *, const char *);
 +
 +static int
 +bbk_ipc_attribution_enabled(void)
@@ -26,6 +28,7 @@
 +		PE_parse_boot_argn("bbk-ipc-attribution", &arg, sizeof(arg));
 +		PE_parse_boot_argn("bbk-ui-diagnostics", &diag, sizeof(diag));
 +		PE_parse_boot_argn("bbk-ipc-attr-pid", &bbk_ipc_attr_pid, sizeof(bbk_ipc_attr_pid));
++		PE_parse_boot_arg_str("bbk-ipc-attr-name", bbk_ipc_attr_name, sizeof(bbk_ipc_attr_name));
 +		os_atomic_store(&bbk_ipc_attr_want, (arg != 0 || diag != 0) ? 1 : 0, relaxed);
 +		os_atomic_store(&bbk_ipc_attr_ready, 1, relaxed);
 +	}
@@ -36,7 +39,7 @@
  /*
   *	Routine:	ipc_kmsg_send
   *	Purpose:
-@@ -5231,6 +5260,14 @@
+@@ -5231,6 +5263,14 @@
  	mach_msg_return_t error = MACH_MSG_SUCCESS;
  	boolean_t kernel_reply = FALSE;
  	mach_msg_header_t *hdr;
@@ -51,7 +54,7 @@
  
  	/* Check if honor qlimit flag is set on thread. */
  	if ((th->options & TH_OPT_HONOR_QLIMIT) == TH_OPT_HONOR_QLIMIT) {
-@@ -5250,6 +5287,7 @@
+@@ -5250,6 +5290,7 @@
  #endif /* IMPORTANCE_INHERITANCE */
  
  	hdr = ikm_header(kmsg);
@@ -59,7 +62,7 @@
  	/* don't allow the creation of a circular loop */
  	if (hdr->msgh_bits & MACH_MSGH_BITS_CIRCULAR) {
  		ipc_kmsg_destroy(kmsg, IPC_KMSG_DESTROY_ALL);
-@@ -5366,9 +5404,34 @@
+@@ -5366,9 +5407,39 @@
  		 */
  		ipc_special_reply_port_msg_sent(port);
  
@@ -67,14 +70,19 @@
 +			/* Still locked here: copy scalars only, no printf. */
 +			bbk_msg_id = hdr->msgh_id;
 +			bbk_src_pid = task_pid(current_task());
++			const char *bbk_src_name = proc_best_name(get_bsdtask_info(current_task()));
 +			bbk_src_tid = thread_tid(current_thread());
 +			bbk_dest_ptr = (uintptr_t)port;
 +			bbk_recv_name = ip_get_receiver_name(port);
 +			bbk_recv_pid = (int)ipc_port_get_receiver_task_locked(port, NULL);
 +			bbk_reply_ptr = (uintptr_t)hdr->msgh_local_port;
 +			bbk_qlen = port->ip_messages.imq_msgcount;
-+			bbk_captured = (bbk_ipc_attr_pid != 0) ?
-+			    (bbk_src_pid == bbk_ipc_attr_pid) : (bbk_recv_pid != 1);
++			if (bbk_ipc_attr_name[0]) {
++				bbk_captured = bbk_src_name && strcmp(bbk_src_name, bbk_ipc_attr_name) == 0;
++			} else {
++				bbk_captured = (bbk_ipc_attr_pid != 0) ?
++				    (bbk_src_pid == bbk_ipc_attr_pid) : (bbk_recv_pid != 1);
++			}
 +		} else {
 +			bbk_attr_on = 0;
 +		}
