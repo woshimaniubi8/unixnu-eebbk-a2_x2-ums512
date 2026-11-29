@@ -1,6 +1,6 @@
 {
   "kernelcache_sha256": "f18b4df865405f2a287b84977d7aca745e056d656d9fc9df1662970ce2969de7",
-  "prelinked_kernel_sha256": "0da6f15e13a13a44d15acf7a64d1fb5b8dd161adc5a2503194501ff0799e070a",
+  "prelinked_kernel_sha256": "7ec19a8653d73cd6f7a0b6c1eb48ad85d41abaf426a6e14b7549e95e4c6d91a4",
   "prelink_slide": "-0x1000000",
   "provenance": "re-derived from a kernel that already contains this driver, so the kernel-bound dispatch slots are correct for this driver's link layout (the first table came from a prelink without the driver); pinned by the kernelcache sha256",
   "vtable": "0xfffffff005cb44c0",
