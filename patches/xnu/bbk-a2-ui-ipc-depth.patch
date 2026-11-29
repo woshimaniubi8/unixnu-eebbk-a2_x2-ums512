@@ -28,7 +28,15 @@
  			for (unsigned int i = 0; i < CS_CDHASH_LEN; i++) printf("%02x", bbk_hash[i]);
 --- a/osfmk/arm64/sleh.c
 +++ b/osfmk/arm64/sleh.c
-@@ -51,6 +51,7 @@
+@@ -47,6 +47,7 @@
+ #include <mach/exception.h>
+ #include <mach/arm/traps.h>
+ #include <mach/vm_types.h>
++#include <ipc/ipc_port.h>
+ #include <mach/machine/thread_status.h>
+ 
+ #include <machine/atomic.h>
+@@ -51,6 +52,7 @@
  #include <kern/thread.h>
  #include <kern/zalloc_internal.h>
  #include <mach/exception.h>
@@ -36,7 +44,7 @@
  #include <mach/arm/traps.h>
  #include <mach/vm_types.h>
  extern void proc_selfname(char *buf, int size);
-@@ -1970,102 +1971,107 @@
+@@ -1970,102 +1972,107 @@
  
  extern void syscall_trace(struct arm_saved_state * regs);
  
@@ -215,7 +223,7 @@
  	}
  	if (pid == 1 && os_atomic_cmpxchg(&bbk_ui_started, 0, 1, relaxed)) {
  		bbk_ui_call = thread_call_allocate(bbk_ui_snapshot, NULL);
-@@ -2075,7 +2081,7 @@
+@@ -2075,7 +2082,7 @@
  			clock_interval_to_deadline(30, NSEC_PER_SEC, &deadline);
  			thread_call_enter_delayed(bbk_ui_call, deadline);
  		} else {
@@ -224,7 +232,7 @@
  		}
  	}
  }
-@@ -2084,37 +2090,52 @@
+@@ -2084,37 +2091,67 @@
  bbk_ui_svc_entry(arm_saved_state_t *state, int trap)
  {
  	if (!os_atomic_load(&bbk_ui_enabled, acquire)) return;
@@ -286,6 +294,21 @@
 +				if (r.send_sequence < 64)
 +					printf("M161 sb msg: pid=%d id=0x%x bits=0x%x remote=0x%x size=%u\n",
 +					    pid, hdr.id, hdr.bits, hdr.remote, hdr.size);
++				if (pid == 31 && hdr.id == 0x400002c8u) {
++					static int bbk_port_shown;
++					if (!bbk_port_shown) {
++						ipc_object_t obj = IPC_OBJECT_NULL;
++						if (ipc_object_copyin(current_task()->itk_space, hdr.remote,
++						    MACH_MSG_TYPE_COPY_SEND, &obj) == KERN_SUCCESS) {
++							ipc_port_t port = (ipc_port_t)obj;
++							task_t recv = (port->ip_receiver != IPC_SPACE_NULL) ? port->ip_receiver->is_task : TASK_NULL;
++							printf("M164 port: name=0x%x receiver_pid=%d\n", hdr.remote,
++							    (recv != TASK_NULL) ? task_pid(recv) : -1);
++							ipc_object_destroy(obj, MACH_MSG_TYPE_COPY_SEND);
++							bbk_port_shown = 1;
++						}
++					}
++				}
 +				if ((pid == 30 || pid == 31) && hdr.id >= 0x40000000u && hdr.size > 24 && hdr.size < 4096) {
 +					static unsigned bbk_xpc_shown;
 +					if (bbk_xpc_shown < 64) {
