@@ -42,6 +42,17 @@ bbk_skip_localization_prewarm(id self, SEL _cmd, void *bundle, void *localizatio
 }
 
 static int bbk_prewarm_swizzled;
+static int bbk_validation_swizzled;
+
+// Signature validation is performed for every bundle during the offline LS
+// scan.  amfi_get_out_of_my_way=1 is already used by this bring-up image; skip
+// the redundant MIS validation round-trip while constructing the LS database.
+static BOOL
+bbk_skip_signature_validation(id self, SEL _cmd, void *error)
+{
+    (void)self; (void)_cmd; (void)error;
+    return YES;
+}
 
 static void
 bbk_install_prewarm_skip(void)
@@ -57,10 +68,24 @@ bbk_install_prewarm_skip(void)
 }
 
 static void
+bbk_install_validation_skip(void)
+{
+    if (bbk_validation_swizzled) return;
+    Class cls = objc_getClass("MICodeSigningVerifier");
+    if (!cls) return;
+    SEL sel = sel_registerName("performValidationWithError:");
+    Method method = class_getInstanceMethod(cls, sel);
+    if (!method) return;
+    method_setImplementation(method, (IMP)bbk_skip_signature_validation);
+    bbk_validation_swizzled = 1;
+}
+
+static void
 bbk_on_image_add(const struct mach_header *mh, intptr_t slide)
 {
     (void)mh; (void)slide;
     bbk_install_prewarm_skip();
+    bbk_install_validation_skip();
 }
 
 __attribute__((constructor))
@@ -68,5 +93,6 @@ static void
 bbk_skip_mcm_init(void)
 {
     bbk_install_prewarm_skip();
+    bbk_install_validation_skip();
     _dyld_register_func_for_add_image(bbk_on_image_add);
 }
