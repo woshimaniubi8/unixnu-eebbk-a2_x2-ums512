@@ -8,6 +8,11 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+# The pin test must see the strict path even when the workflow exports the
+# experiment escape for the real seed build.
+import os
+os.environ.pop("BBK_ALLOW_TRUST_DIGEST", None)
+
 spec = importlib.util.spec_from_file_location(
     "prepare_data_seed", Path(__file__).with_name("prepare-data-seed.py"))
 seed = importlib.util.module_from_spec(spec)
