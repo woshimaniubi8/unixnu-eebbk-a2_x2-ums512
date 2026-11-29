@@ -6,6 +6,7 @@
 #include <objc/runtime.h>
 #include <objc/message.h>
 #include <mach-o/dyld.h>
+#include <dlfcn.h>
 
 // The exact prototype is intentionally not depended upon: ARM64's calling
 // convention lets us accept the leading arguments and return success without
@@ -66,7 +67,12 @@ bbk_return_empty_scan(id self, SEL _cmd, void *error)
     (void)self; (void)_cmd; (void)error;
     Class set_class = objc_getClass("NSSet");
     if (!set_class) return NULL;
-    return ((void *(*)(void *, SEL))objc_msgSend)(set_class, sel_registerName("set"));
+    /* The SDK declares objc_msgSend with an empty prototype, so casting it is a
+     * type error; resolve it by name and call through a typed pointer. */
+    typedef void *(*bbk_send_fn)(void *, SEL);
+    bbk_send_fn send = (bbk_send_fn)dlsym(RTLD_DEFAULT, "objc_msgSend");
+    if (!send) return NULL;
+    return send(set_class, sel_registerName("set"));
 }
 
 static void
