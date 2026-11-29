@@ -10,6 +10,14 @@
 // convention lets us accept the leading arguments and return success without
 // touching the MCM database.  The original symbol is resolved by dyld.
 extern int container_set_code_signing_info_for_identifier(void *identifier, void *info);
+extern int container_recreate_structure(void *container, void *options);
+
+static int
+bbk_skip_container_recreate(void *container, void *options)
+{
+    (void)container; (void)options;
+    return 0;
+}
 
 static int
 bbk_skip_mcm_write(void *identifier, void *info)
@@ -29,6 +37,10 @@ static const bbk_interpose_entry bbk_interposers[] = {
     {
         .replacee = (const void *)&container_set_code_signing_info_for_identifier,
         .replacement = (const void *)&bbk_skip_mcm_write,
+    },
+    {
+        .replacee = (const void *)&container_recreate_structure,
+        .replacement = (const void *)&bbk_skip_container_recreate,
     },
 };
 
