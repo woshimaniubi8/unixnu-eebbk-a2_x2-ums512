@@ -1,6 +1,10 @@
-// BBK A2 experiment: skip per-bundle MCM code-signing-map writes during LS seeding.
+// BBK A2 experiment: skip per-bundle MCM code-signing-map writes and the
+// synchronous per-bundle data-container creation during LS seeding.
 // Interposed into lsd only through its launchd EnvironmentVariables entry.
 #include <stddef.h>
+#include <objc/objc.h>
+#include <objc/runtime.h>
+#include <mach-o/dyld.h>
 
 // The exact prototype is intentionally not depended upon: ARM64's calling
 // convention lets us accept the leading arguments and return success without
@@ -27,3 +31,44 @@ static const bbk_interpose_entry bbk_interposers[] = {
         .replacement = (const void *)&bbk_skip_mcm_write,
     },
 };
+
+// m322 showed that, after the MCM write is skipped, the next synchronous wait
+// is +[MILaunchServicesDatabaseGatherer
+// _createDataContainerAndSetDataProtectionForBundle:forPersona:error:].
+// Return success without creating the container so the LS scan can proceed.
+static BOOL
+bbk_skip_data_container_creation(id self, SEL _cmd, void *bundle, void *persona, void *error)
+{
+    (void)self; (void)_cmd; (void)bundle; (void)persona; (void)error;
+    return YES;
+}
+
+static int bbk_data_container_swizzled;
+
+static void
+bbk_install_data_container_skip(void)
+{
+    if (bbk_data_container_swizzled) return;
+    Class cls = objc_getClass("MILaunchServicesDatabaseGatherer");
+    if (!cls) return;
+    SEL sel = sel_registerName("_createDataContainerAndSetDataProtectionForBundle:forPersona:error:");
+    Method method = class_getClassMethod(cls, sel);
+    if (!method) return;
+    method_setImplementation(method, (IMP)bbk_skip_data_container_creation);
+    bbk_data_container_swizzled = 1;
+}
+
+static void
+bbk_on_image_add(const struct mach_header *mh, intptr_t slide)
+{
+    (void)mh; (void)slide;
+    bbk_install_data_container_skip();
+}
+
+__attribute__((constructor))
+static void
+bbk_skip_mcm_init(void)
+{
+    bbk_install_data_container_skip();
+    _dyld_register_func_for_add_image(bbk_on_image_add);
+}

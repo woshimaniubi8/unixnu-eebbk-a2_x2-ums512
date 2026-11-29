@@ -551,6 +551,7 @@ jobs:
           set -euxo pipefail
           mkdir -p "$GITHUB_WORKSPACE/device/build"
           xcrun clang -target arm64-apple-ios17.0 -dynamiclib -undefined dynamic_lookup \
+            -lobjc \
             -o "$GITHUB_WORKSPACE/device/build/bbk-skip-mcm.dylib" \
             "$GITHUB_WORKSPACE/device/scripts/bbk-skip-mcm.c"
 
