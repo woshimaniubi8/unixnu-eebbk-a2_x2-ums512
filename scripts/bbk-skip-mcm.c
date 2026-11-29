@@ -4,6 +4,7 @@
 #include <stddef.h>
 #include <objc/objc.h>
 #include <objc/runtime.h>
+#include <objc/message.h>
 #include <mach-o/dyld.h>
 
 // The exact prototype is intentionally not depended upon: ARM64's calling
