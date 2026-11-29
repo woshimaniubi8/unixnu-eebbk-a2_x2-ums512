@@ -13,6 +13,14 @@
 // touching the MCM database.  The original symbol is resolved by dyld.
 extern int container_set_code_signing_info_for_identifier(void *identifier, void *info);
 extern int container_recreate_structure(void *container, void *options);
+extern void *container_query_get_single_result(void *query, void *error);
+
+static void *
+bbk_skip_container_query(void *query, void *error)
+{
+    (void)query; (void)error;
+    return NULL;
+}
 
 static int
 bbk_skip_container_recreate(void *container, void *options)
@@ -43,6 +51,10 @@ static const bbk_interpose_entry bbk_interposers[] = {
     {
         .replacee = (const void *)&container_recreate_structure,
         .replacement = (const void *)&bbk_skip_container_recreate,
+    },
+    {
+        .replacee = (const void *)&container_query_get_single_result,
+        .replacement = (const void *)&bbk_skip_container_query,
     },
 };
 
