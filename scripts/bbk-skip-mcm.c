@@ -7,6 +7,34 @@
 #include <objc/message.h>
 #include <mach-o/dyld.h>
 #include <dlfcn.h>
+#include <spawn.h>
+#include <stdio.h>
+#include <unistd.h>
+
+// M335: runningboardd never gets exec'd by launchd on the boots that stall, so
+// SpringBoard's bootstrap lookup for com.apple.runningboard has no provider.
+// Start it from this interposer, which launchd loads into lsd early: the daemon
+// then checks in for its own MachServices and can serve the lookup.
+extern char **environ;
+
+static void
+bbk_spawn_runningboardd(void)
+{
+    static int done;
+    if (done) return;
+    done = 1;
+    pid_t pid = 0;
+    char *argv[] = { (char *)"/usr/libexec/runningboardd", NULL };
+    int rc = posix_spawn(&pid, "/usr/libexec/runningboardd", NULL, NULL, argv, environ);
+    fprintf(stderr, "bbk: spawn runningboardd rc=%d pid=%d\n", rc, (int)pid);
+}
+
+__attribute__((constructor))
+static void
+bbk_early_bringup(void)
+{
+    bbk_spawn_runningboardd();
+}
 
 // The exact prototype is intentionally not depended upon: ARM64's calling
 // convention lets us accept the leading arguments and return success without
