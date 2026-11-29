@@ -184,3 +184,7 @@ bbk-a2-host-special-port-trace.patch
 # reusing ipc_port_get_receiver_task_locked. Off unless bbk-ipc-attribution=1
 # or the existing bbk-ui-diagnostics=1 is set.
 bbk-a2-port-receiver-trace.patch
+
+# Capture a full user-mode stack for the system launchd (pid 1 only) alongside
+# the UI peers, so its request-handling wait is symbolized instead of guessed.
+bbk-a2-launchd-stack-trace.patch
