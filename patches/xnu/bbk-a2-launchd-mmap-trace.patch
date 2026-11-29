@@ -1,18 +1,19 @@
 --- a/bsd/kern/kern_mman.c
 +++ b/bsd/kern/kern_mman.c
-@@ -916,6 +916,21 @@
+@@ -916,6 +916,22 @@
  			goto bad;
  		}
  
 +		static unsigned int bbk_launchd_mmap_count;
-+		if (proc_getpid(p) == 1 && bbk_launchd_mmap_count < 64) {
++		if (bbk_launchd_mmap_count < 256) {
 +			char *path = zalloc(ZV_NAMEI);
 +			int plen = MAXPATHLEN;
-+			unsigned int seq = ++bbk_launchd_mmap_count;
 +			if (path) {
-+				if (vn_getpath(vp, path, &plen) == 0) {
-+					printf("M181 launchd mmap: seq=%u fd=%d len=0x%llx pos=0x%llx prot=0x%x path=%s\n",
-+					    seq, fd, (unsigned long long)user_size,
++				if (vn_getpath(vp, path, &plen) == 0 &&
++				    (proc_getpid(p) == 1 || strstr(path, "bbk-skip-mcm") != NULL)) {
++					unsigned int seq = ++bbk_launchd_mmap_count;
++					printf("M181 mmap: pid=%d seq=%u fd=%d len=0x%llx pos=0x%llx prot=0x%x path=%s\n",
++					    proc_getpid(p), seq, fd, (unsigned long long)user_size,
 +					    (unsigned long long)file_pos, prot, path);
 +				}
 +				zfree(ZV_NAMEI, path);
@@ -22,7 +23,7 @@
  		result = vm_map_enter_mem_object_control(user_map,
  		    &user_addr, user_size,
  		    0, vmk_flags,
-@@ -930,6 +945,10 @@
+@@ -930,6 +946,10 @@
  		 * in the event the mapping operation failed due to
  		 * lack of space between the address and the map's maximum.
  		 */
