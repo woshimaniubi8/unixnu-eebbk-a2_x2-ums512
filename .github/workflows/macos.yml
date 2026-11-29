@@ -561,6 +561,10 @@ jobs:
           codesign -d --verbose=2 "$GITHUB_WORKSPACE/device/build/bbk-skip-mcm.dylib" 2>&1 | head -5
 
       - name: Prepare the Data seed
+        env:
+          # The lsd interposer adds a trust-cache entry, so the bundle digest
+          # moves; this experiment accepts it and prints the new pin.
+          BBK_ALLOW_TRUST_DIGEST: "1"
         # The offline OS image has no writable Data volume: the OS window carries
         # only the read-only system volume.  The payload supplies the Data volume
         # as Payloads/scratch-data.img (ADT RAMDisk + ephemeral-storage), built

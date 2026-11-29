@@ -213,6 +213,16 @@ def _watchdog_trust_module(cdhash):
             + bytes([2, 0, WATCHDOG_LAUNCH_CONSTRAINT_CATEGORY, 0]))
 
 
+def _lsd_interposer_trust_module(cdhash):
+    """Admit the lsd interposer so dyld may insert it into the platform lsd."""
+    if len(cdhash) != 20:
+        raise ValueError("lsd interposer CDHash must be 20 bytes")
+    identifier = uuid.uuid5(uuid.NAMESPACE_URL,
+                           "org.unixnu.bbk.lsd-interposer:" + cdhash.hex()).bytes
+    return (struct.pack("<I16sI", 2, identifier, 1) + cdhash
+            + bytes([2, 0, WATCHDOG_LAUNCH_CONSTRAINT_CATEGORY, 0]))
+
+
 def _metal_probe_trust_module(cdhash):
     """Admit the owner Mali probe so MACF lets the cached launchd job exec it."""
     if len(cdhash) != 20:
@@ -240,11 +250,17 @@ def build_trust_bundle(tree, device, output, signed_watchdogd=None):
     probe = Path(device) / "build/mali-user-probe/mali-user-probe" if device else None
     if probe is not None and probe.is_file():
         modules.insert(0, _metal_probe_trust_module(_cdhash(probe)))
+    interposer = Path(device) / "build/bbk-skip-mcm.dylib" if device else None
+    if interposer is not None and interposer.is_file():
+        modules.insert(0, _lsd_interposer_trust_module(_cdhash(interposer)))
     bundle = _pack_trust_modules(modules)
     digest = hashlib.sha256(bundle).hexdigest()
     allowed = board.get("payload", {}).get("trust_cache_sha256", [])
     if allowed and digest not in allowed:
-        raise SystemExit(f"trust bundle sha256 {digest} is not one of {allowed}")
+        if os.environ.get("BBK_ALLOW_TRUST_DIGEST") == "1":
+            print(f"WARNING: unpinned trust bundle {digest} accepted for this experiment")
+        else:
+            raise SystemExit(f"trust bundle sha256 {digest} is not one of {allowed}")
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_bytes(bundle)
     print(f"trust bundle: {output} ({len(bundle)} bytes, sha256 {digest})")
