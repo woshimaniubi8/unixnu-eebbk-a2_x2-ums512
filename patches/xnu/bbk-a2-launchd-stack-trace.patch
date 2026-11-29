@@ -18,11 +18,15 @@
  static _Atomic int bbk_ui_started, bbk_ui_enabled;
  static unsigned int bbk_ui_dropped[BBK_UI_ROLES], bbk_ui_round;
  static thread_call_t bbk_ui_call;
-@@ -2067,6 +2067,7 @@
+@@ -2067,6 +2067,11 @@
  {
  	for (unsigned int role = 0; role < BBK_UI_ROLES; role++) {
  		if (strcmp(name, bbk_ui_names[role]) != 0) continue;
 +		if (pid != 1 && strcmp(name, "launchd") == 0) continue;
++		if (pid == 1) {
++			os_atomic_store(&bbk_ui_main_tids[role], target_tid, release);
++			os_atomic_store(&bbk_ui_pids[role], pid, release);
++		}
  		if (os_atomic_load(&bbk_ui_enabled, acquire)) {
  			lck_spin_lock(&bbk_ui_lock);
  			for (unsigned int i = 0; i < BBK_UI_SLOTS; i++) {
