@@ -47,6 +47,13 @@ FORCE_START_JOBS = [
 STATS_JOBS=('/System/Library/LaunchDaemons/com.apple.backboardd.plist',
             '/System/Library/LaunchDaemons/com.apple.SpringBoard.plist')
 
+# M342: runningboardd already carries RunAtLoad and KeepAlive, yet launchd
+# never execs it on this bring-up while backboardd (POSIXSpawnType
+# Interactive) always starts.  Move it onto the same spawn path.
+SPAWN_TYPE_REWRITES={
+    '/System/Library/LaunchDaemons/com.apple.runningboardd.plist':('Adaptive','Interactive'),
+}
+
 def array(text,name):
     match=re.search(r'(?s)\+    static const uint8_t '+name+r'\[(?:32)?\] = \{(.*?)\n\+    \};',text)
     if not match:raise ValueError('Missing cache array '+name)
@@ -81,6 +88,10 @@ def validate(config,require_job):
         entry = old['LaunchDaemons'].get(job_path)
         if isinstance(entry, dict):
             entry.pop('RunAtLoad', None)
+    for job_path,(original,_replacement) in SPAWN_TYPE_REWRITES.items():
+        entry = old['LaunchDaemons'].get(job_path)
+        if isinstance(entry, dict):
+            entry['POSIXSpawnType'] = original
     for path in STATS_JOBS:
         target=old['LaunchDaemons'][path]
         env=target.get('EnvironmentVariables',{})
@@ -155,6 +166,10 @@ def prepare(path, remove_job=False):
         entry = desired['LaunchDaemons'].get(job_path)
         if entry is not None:
             entry['RunAtLoad'] = True
+    for job_path,(_original,replacement) in SPAWN_TYPE_REWRITES.items():
+        entry = desired['LaunchDaemons'].get(job_path)
+        if isinstance(entry, dict):
+            entry['POSIXSpawnType'] = replacement
     for target in STATS_JOBS:
         # Viva's own opt-out prevents its optional Manager statistics page
         # from calling umask(0) inside Apple's restricted UI services.
