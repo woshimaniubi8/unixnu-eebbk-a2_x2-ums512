@@ -73,8 +73,8 @@
 +			bbk_recv_pid = (int)ipc_port_get_receiver_task_locked(port, NULL);
 +			bbk_reply_ptr = (uintptr_t)hdr->msgh_local_port;
 +			bbk_qlen = port->ip_messages.imq_msgcount;
-+			bbk_captured = (bbk_recv_pid != 1) &&
-+			    (bbk_ipc_attr_pid == 0 || bbk_src_pid == bbk_ipc_attr_pid);
++			bbk_captured = (bbk_ipc_attr_pid != 0) ?
++			    (bbk_src_pid == bbk_ipc_attr_pid) : (bbk_recv_pid != 1);
 +		} else {
 +			bbk_attr_on = 0;
 +		}
