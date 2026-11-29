@@ -192,3 +192,5 @@ bbk-a2-launchd-stack-trace.patch
 # Identify the file behind launchd's blocking PROT_READ|PROT_EXEC mmap and
 # whether vm_map_enter_mem_object_control returns.
 bbk-a2-launchd-mmap-trace.patch
+
+bbk-a2-exec-fail-trace.patch
