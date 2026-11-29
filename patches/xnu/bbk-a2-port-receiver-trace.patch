@@ -16,6 +16,7 @@
 +static int bbk_ipc_attr_ready = 0;
 +static int bbk_ipc_attr_want = -1;
 +static unsigned int bbk_ipc_attr_shown = 0;
++static int bbk_ipc_attr_pid = 0;
 +
 +static int
 +bbk_ipc_attribution_enabled(void)
@@ -24,11 +25,12 @@
 +		int arg = 0, diag = 0;
 +		PE_parse_boot_argn("bbk-ipc-attribution", &arg, sizeof(arg));
 +		PE_parse_boot_argn("bbk-ui-diagnostics", &diag, sizeof(diag));
++		PE_parse_boot_argn("bbk-ipc-attr-pid", &bbk_ipc_attr_pid, sizeof(bbk_ipc_attr_pid));
 +		os_atomic_store(&bbk_ipc_attr_want, (arg != 0 || diag != 0) ? 1 : 0, relaxed);
 +		os_atomic_store(&bbk_ipc_attr_ready, 1, relaxed);
 +	}
 +	return os_atomic_load(&bbk_ipc_attr_want, relaxed) == 1 &&
-+	    os_atomic_load(&bbk_ipc_attr_shown, relaxed) < 256;
++	    os_atomic_load(&bbk_ipc_attr_shown, relaxed) < 1024;
 +}
 +
  /*
@@ -71,7 +73,8 @@
 +			bbk_recv_pid = (int)ipc_port_get_receiver_task_locked(port, NULL);
 +			bbk_reply_ptr = (uintptr_t)hdr->msgh_local_port;
 +			bbk_qlen = port->ip_messages.imq_msgcount;
-+			bbk_captured = (bbk_recv_pid != 1);
++			bbk_captured = (bbk_recv_pid != 1) &&
++			    (bbk_ipc_attr_pid == 0 || bbk_src_pid == bbk_ipc_attr_pid);
 +		} else {
 +			bbk_attr_on = 0;
 +		}
