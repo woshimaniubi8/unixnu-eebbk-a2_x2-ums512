@@ -1,0 +1,22 @@
+--- a/osfmk/kern/host.c
++++ b/osfmk/kern/host.c
+@@ -1235,6 +1235,9 @@
+ 	if (host_priv == HOST_PRIV_NULL || id <= HOST_MAX_SPECIAL_KERNEL_PORT || id > HOST_MAX_SPECIAL_PORT) {
+ 		return KERN_INVALID_ARGUMENT;
+ 	}
++	if (id == HOST_CONTAINERD_PORT) {
++		printf("M170 host special: set id=25 port=%p task=%p\n", (void *)port, (void *)current_task());
++	}
+ 
+ 	if (task_is_driver(current_task())) {
+ 		return KERN_NO_ACCESS;
+@@ -1316,6 +1319,9 @@
+ 
+ 	host_lock(host_priv);
+ 	port = realhost.special[id];
++	if (id == HOST_CONTAINERD_PORT) {
++		printf("M170 host special: get id=25 port=%p\n", (void *)port);
++	}
+ 	switch (id) {
+ 	case HOST_PORT:
+ 		*portp = ipc_kobject_copy_send(port, &realhost, IKOT_HOST);
