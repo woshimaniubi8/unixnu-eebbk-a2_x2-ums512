@@ -260,3 +260,17 @@ next_action = ["m323 extends the lsd interposer to bypass +[MILaunchServicesData
 completion = ["LS seeding completes and SpringBoard commits its first scene"]
 limits = ["Skipping data-container creation is an experiment; verify that the resulting LS database remains usable before treating it as a final fix"]
 evidence = [{ kind = "hardware", reference = "build/diag/m322-attr-lsd/COM14-921600.log", result = "No container_set_code_signing_info_for_identifier frames after the interposer; lsd tid656 resolves to container_query_get_single_result from data-container creation." }]
+
+
+[[area]]
+id = "lsd-empty-entry"
+status = "empty-content-did-not-resolve"
+components = ["lsd", "SpringBoard"]
+paths = ["scripts/bbk-skip-mcm.c"]
+inputs = ["m332 device serial log with empty bundle-entry diagnostic"]
+procedure = ["Force every LS bundle entry to return nil and observe whether SpringBoard leaves its ulock wait"]
+findings = ["m332 still reaches the M171 cap and SpringBoard remains in ulock at round20. Forcing empty bundle entries did not resolve the stall, so the problem is not only per-bundle content; LS initialization still depends on container services.", "The next useful input is a valid preseeded LS database from an activated iPad, or a device-side debugger. More blind interposer changes are unlikely to converge."]
+next_action = ["Obtain a valid LS database (identifiers/schemes and related state) from an activated iPad and use it as the Data seed, then verify that SpringBoard skips seeding and commits a scene."]
+completion = ["SpringBoard commits its first scene and the device leaves the Apple logo"]
+limits = ["No valid preseeded LS database is currently available"]
+evidence = [{ kind = "hardware", reference = "build/diag/m332-retry2/COM14-921600.log", result = "Empty bundle-entry diagnostic did not resolve the SpringBoard wait; M171 reached its cap and the device remained at the boot logo." }]
