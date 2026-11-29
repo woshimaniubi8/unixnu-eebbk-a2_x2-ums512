@@ -55,6 +55,31 @@ bbk_skip_localization_prewarm(id self, SEL _cmd, void *bundle, void *localizatio
 
 static int bbk_prewarm_swizzled;
 static int bbk_validation_swizzled;
+static int bbk_empty_scan_swizzled;
+
+// Diagnostic: return an empty scan result instead of walking every bundle.
+// This distinguishes "LS cannot initialize" from "LS is slow on this content".
+static void *
+bbk_return_empty_scan(id self, SEL _cmd, void *error)
+{
+    (void)self; (void)_cmd; (void)error;
+    Class set_class = objc_getClass("NSSet");
+    if (!set_class) return NULL;
+    return objc_msgSend(set_class, sel_registerName("set"));
+}
+
+static void
+bbk_install_empty_scan(void)
+{
+    if (bbk_empty_scan_swizzled) return;
+    Class cls = objc_getClass("MIFilesystemScanner");
+    if (!cls) return;
+    SEL sel = sel_registerName("performScanWithError:");
+    Method method = class_getInstanceMethod(cls, sel);
+    if (!method) return;
+    method_setImplementation(method, (IMP)bbk_return_empty_scan);
+    bbk_empty_scan_swizzled = 1;
+}
 
 // Signature validation is performed for every bundle during the offline LS
 // scan.  amfi_get_out_of_my_way=1 is already used by this bring-up image; skip
@@ -98,6 +123,7 @@ bbk_on_image_add(const struct mach_header *mh, intptr_t slide)
     (void)mh; (void)slide;
     bbk_install_prewarm_skip();
     bbk_install_validation_skip();
+    bbk_install_empty_scan();
 }
 
 __attribute__((constructor))
@@ -106,5 +132,6 @@ bbk_skip_mcm_init(void)
 {
     bbk_install_prewarm_skip();
     bbk_install_validation_skip();
+    bbk_install_empty_scan();
     _dyld_register_func_for_add_image(bbk_on_image_add);
 }
