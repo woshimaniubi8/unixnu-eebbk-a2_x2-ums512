@@ -545,6 +545,15 @@ jobs:
           print('PASS: final image retains late IOAcceleratorES registration and scoped grants')
           PY
 
+      - name: Build the lsd MCM skip interposer
+        if: ${{ inputs.data_seed }}
+        run: |
+          set -euxo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/device/build"
+          xcrun clang -target arm64-apple-ios17.0 -dynamiclib -undefined dynamic_lookup \
+            -o "$GITHUB_WORKSPACE/device/build/bbk-skip-mcm.dylib" \
+            "$GITHUB_WORKSPACE/device/scripts/bbk-skip-mcm.c"
+
       - name: Prepare the Data seed
         # The offline OS image has no writable Data volume: the OS window carries
         # only the read-only system volume.  The payload supplies the Data volume

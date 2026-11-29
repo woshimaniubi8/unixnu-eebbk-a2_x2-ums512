@@ -338,6 +338,14 @@ def seed_launchservices_defaults(tree, seed):
             (target / name).write_bytes(plistlib.dumps({}, fmt=plistlib.FMT_BINARY))
         for child in sorted(target.iterdir()):
             print(f"seed lsd default: {child.relative_to(mount)}", flush=True)
+        interposer = Path(__file__).resolve().parents[1] / "build/bbk-skip-mcm.dylib"
+        if interposer.is_file():
+            libdir = mount / "usr/lib"
+            libdir.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(interposer, libdir / "bbk-skip-mcm.dylib")
+            print(f"seed lsd MCM interposer: {libdir / 'bbk-skip-mcm.dylib'}", flush=True)
+        else:
+            print(f"warning: lsd MCM interposer not built: {interposer}", file=sys.stderr)
     finally:
         run(["hdiutil", "detach", str(mount)], tree, check=False)
 

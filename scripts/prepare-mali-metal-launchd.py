@@ -28,6 +28,9 @@ STATS_ENV='VMG_NO_SHM_STATS'
 # main-thread stack instead waits for CFPreferences, and CPX@ is generic XPC
 # wire framing rather than evidence of a container-manager request.
 CONTAINER_JOB = '/System/Library/LaunchDaemons/com.apple.containermanagerd.plist'
+LSD_JOB = '/System/Library/LaunchDaemons/com.apple.lsd.plist'
+LSD_MCM_SKIP_ENV = 'DYLD_INSERT_LIBRARIES'
+LSD_MCM_SKIP_LIB = '/usr/lib/bbk-skip-mcm.dylib'
 
 FORCE_START_JOBS = [
     '/System/Library/LaunchDaemons/com.apple.mobile.installd.plist',
@@ -86,6 +89,15 @@ def validate(config,require_job):
             raise ValueError('Unexpected Viva statistics environment policy')
         if 'EnvironmentVariables' in target and not env:
             del target['EnvironmentVariables']
+    lsd = old['LaunchDaemons'].get(LSD_JOB)
+    if isinstance(lsd, dict):
+        env = lsd.get('EnvironmentVariables', {})
+        had_interposer = LSD_MCM_SKIP_ENV in env
+        value = env.pop(LSD_MCM_SKIP_ENV, None)
+        if value not in (None, LSD_MCM_SKIP_LIB):
+            raise ValueError('Unexpected lsd interposer policy')
+        # Keep the original empty EnvironmentVariables dictionary: the baseline
+        # launchd cache contains that key for lsd even when it is empty.
     if canonical(old)!=BASELINE_CANONICAL_SHA:raise ValueError('Unrelated system cache configuration changed')
     return old
 
@@ -147,6 +159,12 @@ def prepare(path, remove_job=False):
         # Viva's own opt-out prevents its optional Manager statistics page
         # from calling umask(0) inside Apple's restricted UI services.
         desired['LaunchDaemons'][target].setdefault('EnvironmentVariables',{})[STATS_ENV]='1'
+    lsd = desired['LaunchDaemons'].get(LSD_JOB)
+    if lsd is not None:
+        # LS seeding otherwise performs one synchronous
+        # container_set_code_signing_info_for_identifier call per bundle.  The
+        # interposer is copied into the seed by prepare-data-seed.py.
+        lsd.setdefault('EnvironmentVariables', {})[LSD_MCM_SKIP_ENV] = LSD_MCM_SKIP_LIB
     if desired==config:
         verified_cache(before,not remove_job);return dict(already_configured=True,sha256=hashlib.sha256(raw).hexdigest())
     config=desired
