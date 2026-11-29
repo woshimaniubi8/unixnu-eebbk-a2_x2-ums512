@@ -1,0 +1,93 @@
+--- a/osfmk/ipc/ipc_kmsg.c
++++ b/osfmk/ipc/ipc_kmsg.c
+@@ -5201,6 +5201,33 @@
+ 	return MACH_MSG_SUCCESS;
+ }
+ 
++/* BBK A2 bring-up: receiver-side attribution of synchronous XPC sends.  The
++ * stock KMSG trace path (ipc_kmsg_trace_send) already reads the receiver task
++ * under the destination port's ip_mq_lock; this reuses that exact primitive
++ * (ipc_port_get_receiver_task_locked, which assumes the port is locked), copies
++ * only scalars while locked, and prints after the port is unlocked.  It does no
++ * copyin, takes no right, allocates nothing, and never holds a lock across
++ * printf.  Off by default; enabled by bbk-ipc-attribution=1 or the existing
++ * bbk-ui-diagnostics=1. */
++#include <pexpert/pexpert.h>
++static int bbk_ipc_attr_ready = 0;
++static int bbk_ipc_attr_want = -1;
++static unsigned int bbk_ipc_attr_shown = 0;
++
++static int
++bbk_ipc_attribution_enabled(void)
++{
++	if (os_atomic_load(&bbk_ipc_attr_ready, relaxed) == 0) {
++		int arg = 0, diag = 0;
++		PE_parse_boot_argn("bbk-ipc-attribution", &arg, sizeof(arg));
++		PE_parse_boot_argn("bbk-ui-diagnostics", &diag, sizeof(diag));
++		os_atomic_store(&bbk_ipc_attr_want, (arg != 0 || diag != 0) ? 1 : 0, relaxed);
++		os_atomic_store(&bbk_ipc_attr_ready, 1, relaxed);
++	}
++	return os_atomic_load(&bbk_ipc_attr_want, relaxed) == 1 &&
++	    os_atomic_load(&bbk_ipc_attr_shown, relaxed) < 256;
++}
++
+ /*
+  *	Routine:	ipc_kmsg_send
+  *	Purpose:
+@@ -5231,6 +5258,14 @@
+ 	mach_msg_return_t error = MACH_MSG_SUCCESS;
+ 	boolean_t kernel_reply = FALSE;
+ 	mach_msg_header_t *hdr;
++	int bbk_attr_on = 0;
++	int bbk_captured = 0;
++	int bbk_src_pid = -1, bbk_recv_pid = -1;
++	uint64_t bbk_src_tid = 0;
++	mach_msg_id_t bbk_msg_id = 0;
++	uintptr_t bbk_dest_ptr = 0, bbk_reply_ptr = 0;
++	mach_port_name_t bbk_recv_name = MACH_PORT_NULL;
++	uint16_t bbk_qlen = 0;
+ 
+ 	/* Check if honor qlimit flag is set on thread. */
+ 	if ((th->options & TH_OPT_HONOR_QLIMIT) == TH_OPT_HONOR_QLIMIT) {
+@@ -5250,6 +5285,7 @@
+ #endif /* IMPORTANCE_INHERITANCE */
+ 
+ 	hdr = ikm_header(kmsg);
++	bbk_attr_on = bbk_ipc_attribution_enabled();
+ 	/* don't allow the creation of a circular loop */
+ 	if (hdr->msgh_bits & MACH_MSGH_BITS_CIRCULAR) {
+ 		ipc_kmsg_destroy(kmsg, IPC_KMSG_DESTROY_ALL);
+@@ -5366,9 +5402,33 @@
+ 		 */
+ 		ipc_special_reply_port_msg_sent(port);
+ 
++		if (bbk_attr_on && hdr->msgh_id >= 0x40000000) {
++			/* Still locked here: copy scalars only, no printf. */
++			bbk_msg_id = hdr->msgh_id;
++			bbk_src_pid = task_pid(current_task());
++			bbk_src_tid = thread_tid(current_thread());
++			bbk_dest_ptr = (uintptr_t)port;
++			bbk_recv_name = ip_get_receiver_name(port);
++			bbk_recv_pid = (int)ipc_port_get_receiver_task_locked(port, NULL);
++			bbk_reply_ptr = (uintptr_t)hdr->msgh_local_port;
++			bbk_qlen = port->ip_messages.imq_msgcount;
++			bbk_captured = 1;
++		} else {
++			bbk_attr_on = 0;
++		}
++
+ 		error = ipc_mqueue_send_locked(&port->ip_messages, kmsg,
+ 		    options, send_timeout);
+ 		/* port unlocked */
++	}
++
++	if (bbk_captured) {
++		os_atomic_add(&bbk_ipc_attr_shown, 1, relaxed);
++		printf("M171 port-send: pid=%d tid=%llu id=0x%x dest=0x%llx name=0x%x receiver_pid=%d reply=0x%llx qlen=%u rc=0x%x\n",
++		    bbk_src_pid, (unsigned long long)bbk_src_tid, bbk_msg_id,
++		    (unsigned long long)bbk_dest_ptr, bbk_recv_name, bbk_recv_pid,
++		    (unsigned long long)bbk_reply_ptr, bbk_qlen,
++		    (unsigned int)error);
+ 	}
+ 
+ #if IMPORTANCE_INHERITANCE

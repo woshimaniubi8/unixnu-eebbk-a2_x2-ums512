@@ -495,6 +495,22 @@ bool NativeSdhciBlock::dataCommand(uint32_t commandIndex, uint64_t argument, uin
               commandIndex, (unsigned long long)lockNs, argument,
               read32(kPresentState), cmdSectorIndex);
     }
+    // Bring-up attribution of the global-controller lock wait that dominates
+    // the per-IO cost (measured on m311: 452 cmd18 samples, 57s total wait,
+    // mean 126 ms, p99 1282 ms).  Record who is waiting and which thread last
+    // held the lock, only for the slow tail, so the next boot tells whether the
+    // two SHNGROOT windows (OS vs SystemOS) are serializing each other.  No new
+    // lock and no read of another thread's state outside this one's ownership.
+    if (lockNs >= 100000000ULL) {
+        static volatile uint64_t bbk_lock_holder = 0;
+        const uint64_t holder = __atomic_load_n(&bbk_lock_holder, __ATOMIC_RELAXED);
+        __atomic_store_n(&bbk_lock_holder,
+            (uint64_t)thread_tid(current_thread()), __ATOMIC_RELAXED);
+        IOLog("NativeSdhciBlock: cmd%u slowlock wait_ns=%llu waiter=%llu lastholder=0x%llx window=%s lba=0x%llx\n",
+              commandIndex, (unsigned long long)lockNs,
+              (unsigned long long)thread_tid(current_thread()),
+              (unsigned long long)holder, windowName, argument);
+    }
     // CMD23 and CMD18 form one transaction on the shared physical controller.
     const bool counted = blocks == 1 || setBlockCountLocked(blocks);
     const bool ok = counted && dataCommandLocked(commandIndex, argument, blocks);

@@ -178,3 +178,9 @@ bbk-a2-sandbox-origin-trace.patch
 bbk-a2-commcenter-trace.patch
 
 bbk-a2-host-special-port-trace.patch
+
+# Resolve the receiver task/pid of synchronous XPC sends (lsd -> container,
+# reply round-trip) at the one place the destination port is already locked,
+# reusing ipc_port_get_receiver_task_locked. Off unless bbk-ipc-attribution=1
+# or the existing bbk-ui-diagnostics=1 is set.
+bbk-a2-port-receiver-trace.patch
