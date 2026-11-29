@@ -246,3 +246,17 @@ next_action = ["Use M171 with bbk-ipc-attr-name=lsd (pid changes across boots: 1
 completion = ["LS seeding completes and SpringBoard commits its first scene, leaving the Apple logo"]
 limits = ["M171 pid filtering is not stable across boots; use process-name filtering introduced for m321"]
 evidence = [{ kind = "hardware", reference = "build/diag/m320/COM14-921600.log", result = "54/54 launchd mmaps returned success; SpringBoard CCSModuleRepository/LSApplicationRecord and lsd container_invalidate_code_signing_cache stacks were fully symbolicated." }]
+
+
+[[area]]
+id = "lsd-data-container"
+status = "next-sync-wait-identified"
+components = ["lsd", "containermanagerd", "MobileInstallation"]
+paths = ["scripts/bbk-skip-mcm.c", "scripts/prepare-data-seed.py"]
+inputs = ["m322 device serial log with the MCM-skip interposer installed"]
+procedure = ["Check whether container_set_code_signing_info_for_identifier disappears from lsd stacks, then symbolicate the remaining synchronous container calls"]
+findings = ["The m322 interposer worked: no lsd stack contains container_set_code_signing_info_for_identifier after the change. The remaining synchronous wait is container_query_get_single_result from MIMCMContainer containerForIdentifier, called by MILaunchServicesDatabaseGatherer _createDataContainerAndSetDataProtectionForBundle:forPersona:error: during per-bundle scanning.", "SpringBoard main still waits in ulock at m322 round18, so skipping only the MCM write is insufficient; data-container creation is the next seeding bottleneck."]
+next_action = ["m323 extends the lsd interposer to bypass +[MILaunchServicesDatabaseGatherer _createDataContainerAndSetDataProtectionForBundle:forPersona:error:] using an Objective-C method replacement, then verify whether LS seeding completes and SpringBoard commits a scene."]
+completion = ["LS seeding completes and SpringBoard commits its first scene"]
+limits = ["Skipping data-container creation is an experiment; verify that the resulting LS database remains usable before treating it as a final fix"]
+evidence = [{ kind = "hardware", reference = "build/diag/m322-attr-lsd/COM14-921600.log", result = "No container_set_code_signing_info_for_identifier frames after the interposer; lsd tid656 resolves to container_query_get_single_result from data-container creation." }]
