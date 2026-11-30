@@ -318,35 +318,41 @@
  #include <sys/namei.h>
  #include <sys/filedesc.h>
  #include <sys/kernel.h>
-@@ -5134,13 +5135,13 @@
+@@ -5134,13 +5135,16 @@
  {
  	int bbk_error = openat_internal(vfs_context_current(), uap->path, uap->flags,
  	           uap->mode, AT_FDCWD, UIO_USERSPACE, retval);
 -	if (proc_getpid(current_proc()) == 1) {
-+	if (proc_getpid(current_proc()) == 1 && (bbk_error != 0 || bbk_boot_trace_enabled())) {
++	static unsigned int bbk_late_open;
++	int bbk_open_pid = proc_getpid(current_proc());
++	if ((bbk_open_pid == 1 && (bbk_error != 0 || bbk_boot_trace_enabled())) ||
++	    (bbk_open_pid >= 100 && bbk_open_pid <= 120 && bbk_late_open++ < 128)) {
  		char bbk_path[200];
  		size_t bbk_path_len = 0;
  		if (copyinstr(uap->path, bbk_path, sizeof(bbk_path), &bbk_path_len) != 0) {
  			strlcpy(bbk_path, "<bad ptr>", sizeof(bbk_path));
  		}
 -		printf("bbk open: path=%s flags=0x%x -> err=%d fd=%d\n", bbk_path, uap->flags, bbk_error, bbk_error == 0 ? *retval : -1);
-+		BBK_BOOT_TRACE_ERROR(bbk_error != 0, "bbk open: path=%s flags=0x%x -> err=%d fd=%d\n", bbk_path, uap->flags, bbk_error, bbk_error == 0 ? *retval : -1);
++		printf("bbk open: pid=%d path=%s flags=0x%x -> err=%d fd=%d\n", bbk_open_pid, bbk_path, uap->flags, bbk_error, bbk_error == 0 ? *retval : -1);
  	}
  	return bbk_error;
  }
-@@ -5151,13 +5152,13 @@
+@@ -5151,13 +5155,16 @@
  {
  	int bbk_error = openat_internal(vfs_context_current(), uap->path, uap->flags,
  	           uap->mode, uap->fd, UIO_USERSPACE, retval);
 -	if (proc_getpid(current_proc()) == 1) {
-+	if (proc_getpid(current_proc()) == 1 && (bbk_error != 0 || bbk_boot_trace_enabled())) {
++	static unsigned int bbk_late_open;
++	int bbk_open_pid = proc_getpid(current_proc());
++	if ((bbk_open_pid == 1 && (bbk_error != 0 || bbk_boot_trace_enabled())) ||
++	    (bbk_open_pid >= 100 && bbk_open_pid <= 120 && bbk_late_open++ < 128)) {
  		char bbk_path[200];
  		size_t bbk_path_len = 0;
  		if (copyinstr(uap->path, bbk_path, sizeof(bbk_path), &bbk_path_len) != 0) {
  			strlcpy(bbk_path, "<bad ptr>", sizeof(bbk_path));
  		}
 -		printf("bbk open: path=%s flags=0x%x -> err=%d fd=%d\n", bbk_path, uap->flags, bbk_error, bbk_error == 0 ? *retval : -1);
-+		BBK_BOOT_TRACE_ERROR(bbk_error != 0, "bbk open: path=%s flags=0x%x -> err=%d fd=%d\n", bbk_path, uap->flags, bbk_error, bbk_error == 0 ? *retval : -1);
++		printf("bbk open: pid=%d path=%s flags=0x%x -> err=%d fd=%d\n", bbk_open_pid, bbk_path, uap->flags, bbk_error, bbk_error == 0 ? *retval : -1);
  	}
  	return bbk_error;
  }
@@ -405,7 +411,7 @@
  			    (unsigned long long)bbk_tid, (unsigned long long)uthread->uu_arg[0],
  			    (unsigned long long)uthread->uu_arg[1]);
  			break;
-@@ -252,44 +253,44 @@
+@@ -252,45 +253,45 @@
  		}
  	}
  
