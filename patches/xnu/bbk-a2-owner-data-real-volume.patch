@@ -19,7 +19,7 @@
 +		base = 0;
 +		size = 0;
 +		bbk_real_volume = 1;
-+	} else if (!native_ram_block_volume_seed(XNU_OWNER_DATA_VOLUME_UUID, &device,
++	} else if (!native_ram_block_volume_seed("11111111-2222-3333-4444-555555555555", &device,
 +	    device_path, sizeof(device_path), &base, &size, native_owner_data_seed_sha256)) {
 +		error = ENOENT;
 +		goto done;
@@ -37,16 +37,16 @@
  	native_owner_data_stage = 2;
  	error = mount(p, &request, &result);
 +	if (error && bbk_real_volume) {
-+		/* The real volume resolved but would not mount (ENOENT): retry
-+		 * with the RamBlock seed instead of failing the whole boot. */
++		/* The real volume resolved but would not mount: retry with the
++		 * RamBlock seed, which keeps its own volume UUID. */
 +		bbk_real_volume = 0;
 +		device = NODEV;
-+		if (native_ram_block_volume_seed(XNU_OWNER_DATA_VOLUME_UUID, &device, device_path,
++		if (native_ram_block_volume_seed("11111111-2222-3333-4444-555555555555", &device, device_path,
 +		    sizeof(device_path), &base, &size, native_owner_data_seed_sha256)) {
 +			strlcpy(native_owner_data_device_path, device_path, sizeof(native_owner_data_device_path));
 +			memcpy(payload, &spec, sizeof(spec));
-+				if (copyout(payload, request.data, sizeof(payload)) == 0 &&
-+				    copyout(device_path, spec, strlen(device_path) + 1) == 0) {
++			if (copyout(payload, request.data, sizeof(payload)) == 0 &&
++			    copyout(device_path, spec, strlen(device_path) + 1) == 0) {
 +				error = mount(p, &request, &result);
 +			}
 +		}
