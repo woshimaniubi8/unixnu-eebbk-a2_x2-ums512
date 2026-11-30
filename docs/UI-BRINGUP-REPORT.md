@@ -309,3 +309,39 @@ panic(cpu 0 caller 0xfffffff00782bf48):
 
 已回刷已知可启动的 `boot.bin`（m364 版本）：
 `MKB_INIT` 完成、`usermanagerd` 仍在 `FAILED TO FIND DISKNODE` 处 panic —— 即回到第 11 节的状态。
+
+---
+
+## 14. 第 226-232 轮：真实 APFS 卷挂载成功
+
+### 结果（m371）
+
+```
+bbk data: uuid=BEC88D52-384B-4C60-96EF-FEC648F0725F device=/dev/disk1s1 size=39845888
+MKB_INIT … DONE MKB_INIT            （keybag 完成）
+****** IN UMD_INIT ****
+UMD_INIT: STARTING EARLYBOOT SETUP   （新阶段）
+UMD_INIT: FAILED TO FIND DISKNODE
+```
+
+**Data 卷已经来自 `super` 分区上的真实 APFS 卷（`/dev/disk1s1`），不再是 RamBlock 内存盘。**
+
+### 为此做的三处修正
+
+1. `bbk-a2-owner-data-real-volume.patch`：真实卷优先、挂载失败回退内存盘、
+   回退时重建挂载载荷；
+2. **两个卷各用各的 UUID**：真实卷用 `CONFIG_XNU_OWNER_DATA_VOLUME_UUID`
+   （`BEC88D52-…`），内存盘固定 `11111111-…`；
+3. `scripts/make-data-volume-image.sh` + CI `data image` 任务：生成 8 GB APFS 容器
+   （Data 骨架 + keybag + LS 预置），写入 `super`。
+
+### 仍然存在的唯一阻塞
+
+`usermanagerd` 在 `STARTING EARLYBOOT SETUP` 之后仍要求 Data 卷与
+**boot device 同容器**（真实 iOS 是 `disk5s1` + `disk5s2`）。
+我们的 Data 在 `disk1s1`（另一个容器），所以仍报 `FAILED TO FIND DISKNODE`。
+
+### 下一步
+
+把 Data 卷做进 **OS 窗口镜像的同一个 APFS 容器**（`diskutil apfs addVolume … -role D`），
+再写回设备；内核侧无需再改（真实卷路径已验证可用）。
