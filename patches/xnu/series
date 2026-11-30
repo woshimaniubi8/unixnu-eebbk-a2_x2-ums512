@@ -5,7 +5,6 @@
 # the SM8550/sheng XNU_SHENG_PMGR context and cannot apply to this Unisoc
 # kernel.  The two XnuPrelink patches are SoC independent and are required by
 # the prelink step, so they are carried here instead.
-bbk-a2-owner-data-real-volume.patch
 xnu-10063.141.1-security-init.patch
 xnu-10063.141.1-sparse-index.patch
 
@@ -198,4 +197,4 @@ bbk-a2-launchd-mmap-trace.patch
 bbk-a2-spawn-fail-trace.patch
 
 bbk-a2-exec-fail-trace.patch
-
+bbk-a2-owner-data-real-volume.patch

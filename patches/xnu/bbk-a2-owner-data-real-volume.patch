@@ -1,6 +1,6 @@
 --- a/bsd/kern/kern_exec.c
 +++ b/bsd/kern/kern_exec.c
-@@ -7208,9 +7208,17 @@
+@@ -7540,11 +7540,19 @@
  	/* The typed provider supplies logical seed identity for both dense and
  	 * sparse media. A sparse disk has no contiguous logical-byte address. */
  	if (!native_ram_block_volume_seed(XNU_OWNER_DATA_VOLUME_UUID, &device, device_path,
@@ -14,6 +14,8 @@
 +		base = 0;
 +		size = 0;
 +	}
+ 	printf("bbk data: uuid=%s device=%s size=%llu\n", XNU_OWNER_DATA_VOLUME_UUID, device_path,
+ 	    (unsigned long long)size);
  	/* The typed provider's disk may be far larger than 2 GiB (a persistent Data disk keeps only its seed's nonzero pages). */
 -	if (!size || size > UINT64_C(0x10000000000) || (size & 4095)) goto done;
 +	if (size && (size > UINT64_C(0x10000000000) || (size & 4095))) goto done;
