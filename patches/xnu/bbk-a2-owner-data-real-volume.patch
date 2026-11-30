@@ -1,0 +1,22 @@
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -7208,9 +7208,17 @@
+ 	/* The typed provider supplies logical seed identity for both dense and
+ 	 * sparse media. A sparse disk has no contiguous logical-byte address. */
+ 	if (!native_ram_block_volume_seed(XNU_OWNER_DATA_VOLUME_UUID, &device, device_path,
+-	    sizeof(device_path), &base, &size, native_owner_data_seed_sha256)) { error = ENOENT; goto done; }
++	    sizeof(device_path), &base, &size, native_owner_data_seed_sha256)) {
++		/* Fall back to a real APFS volume on an eMMC partition.  SdhciBlock
++		 * resolves the volume UUID through IOMedia, which also gives
++		 * usermanagerd the disk node a RamBlock device never publishes. */
++		if (!native_verified_block_volume_device(XNU_OWNER_DATA_VOLUME_UUID, &device,
++		    device_path, sizeof(device_path))) { error = ENOENT; goto done; }
++		base = 0;
++		size = 0;
++	}
+ 	/* The typed provider's disk may be far larger than 2 GiB (a persistent Data disk keeps only its seed's nonzero pages). */
+-	if (!size || size > UINT64_C(0x10000000000) || (size & 4095)) goto done;
++	if (size && (size > UINT64_C(0x10000000000) || (size & 4095))) goto done;
+ #else
+ 	device = mdevlookup(0);
+ 	if (device == NODEV || mdevgetrange(0, &base, &size) || base < VM_MIN_KERNEL_ADDRESS ||
