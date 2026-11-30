@@ -1,6 +1,12 @@
 --- a/bsd/kern/kern_exec.c
 +++ b/bsd/kern/kern_exec.c
-@@ -7539,12 +7539,22 @@
+@@ -7534,17 +7534,28 @@
+ 	uint64_t base = 0, size = 0;
+ 	dev_t device = NODEV;
+ 	int error = EINVAL;
++	int bbk_real_volume = 0;
+ 	vnode_t data_root = NULLVP;
+ 	char device_path[64] = "/dev/md0";
  #if defined(XNU_NATIVE_RAM_BLOCK) && XNU_NATIVE_RAM_BLOCK
  	/* The typed provider supplies logical seed identity for both dense and
  	 * sparse media. A sparse disk has no contiguous logical-byte address. */
@@ -8,11 +14,11 @@
 -	    sizeof(device_path), &base, &size, native_owner_data_seed_sha256)) { error = ENOENT; goto done; }
 +	if (native_verified_block_volume_device(XNU_OWNER_DATA_VOLUME_UUID, &device,
 +	    device_path, sizeof(device_path))) {
-+		/* A real APFS volume on an eMMC partition wins: it publishes an
-+		 * IOMedia disk node, which usermanagerd needs and a RamBlock
-+		 * device never provides. */
++		/* A real APFS volume on an eMMC partition publishes the IOMedia
++		 * disk node usermanagerd needs; the RamBlock device does not. */
 +		base = 0;
 +		size = 0;
++		bbk_real_volume = 1;
 +	} else if (!native_ram_block_volume_seed(XNU_OWNER_DATA_VOLUME_UUID, &device,
 +	    device_path, sizeof(device_path), &base, &size, native_owner_data_seed_sha256)) {
 +		error = ENOENT;
@@ -26,3 +32,23 @@
  #else
  	device = mdevlookup(0);
  	if (device == NODEV || mdevgetrange(0, &base, &size) || base < VM_MIN_KERNEL_ADDRESS ||
+@@ -7575,6 +7586,19 @@
+ 	    (error = copyout(payload, request.data, sizeof(payload)))) goto done;
+ 	native_owner_data_stage = 2;
+ 	error = mount(p, &request, &result);
++	if (error && bbk_real_volume) {
++		/* The real volume resolved but would not mount (ENOENT): retry
++		 * with the RamBlock seed instead of failing the whole boot. */
++		bbk_real_volume = 0;
++		device = NODEV;
++		if (native_ram_block_volume_seed(XNU_OWNER_DATA_VOLUME_UUID, &device, device_path,
++		    sizeof(device_path), &base, &size, native_owner_data_seed_sha256)) {
++			strlcpy(native_owner_data_device_path, device_path, sizeof(native_owner_data_device_path));
++			if (copyout(device_path, spec, strlen(device_path) + 1) == 0) {
++				error = mount(p, &request, &result);
++			}
++		}
++	}
+ 	if (error) goto done;
+ 	native_owner_data_stage = 3;
+ 	error = vnode_lookup("/private/var", 0, &data_root, vfs_context_current());
