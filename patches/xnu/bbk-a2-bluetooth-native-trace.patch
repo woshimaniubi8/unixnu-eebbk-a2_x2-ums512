@@ -22,7 +22,7 @@ diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
 diff --git a/bsd/kern/sys_generic.c b/bsd/kern/sys_generic.c
 --- a/bsd/kern/sys_generic.c
 +++ b/bsd/kern/sys_generic.c
-@@ -696,9 +696,45 @@
+@@ -696,9 +696,46 @@
  	return writev_internal(p, fd, uio, flags, puguard, retval);
  }
  
@@ -35,7 +35,8 @@ diff --git a/bsd/kern/sys_generic.c b/bsd/kern/sys_generic.c
 +	const char *bbk_nm = proc_best_name(p);
 +	if ((fd != 1 && fd != 2) || size == 0 ||
 +	    (strcmp(bbk_nm, "bluetoothd") != 0 && strcmp(bbk_nm, "xpcproxy") != 0 &&
-+	     strcmp(bbk_nm, "runningboardd") != 0)) {
++	     strcmp(bbk_nm, "runningboardd") != 0 && strcmp(bbk_nm, "usermanagerd") != 0 &&
++	     strcmp(bbk_nm, "keybagd") != 0)) {
 +		return;
 +	}
 +	if (__atomic_fetch_add(&messages, 1u, __ATOMIC_RELAXED) >= 256) {
@@ -68,7 +69,7 @@ diff --git a/bsd/kern/sys_generic.c b/bsd/kern/sys_generic.c
  	return write_internal(p, uap->fd, uap->cbuf, uap->nbyte, (off_t)-1, 0,
  	           NULL, retval);
  }
-@@ -781,6 +817,17 @@
+@@ -781,6 +818,17 @@
  
  	if (error) {
  		goto out;
