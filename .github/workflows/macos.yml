@@ -781,9 +781,9 @@ jobs:
         run: |
           set -euxo pipefail
           mkdir -p out
-          script="$(ls device/scripts/make-data-volume-image.sh \
-                       scripts/make-data-volume-image.sh 2>/dev/null | head -n 1)"
-          test -n "$script"
+          script=scripts/make-data-volume-image.sh
+          if [ ! -f "$script" ]; then script=device/scripts/make-data-volume-image.sh; fi
+          test -f "$script"
           # The repository may carry CRLF; normalise before bash reads it.
           tr -d '\r' < "$script" > out/make-data-image.sh
           bash out/make-data-image.sh 8g out/owner-data.raw.dmg
