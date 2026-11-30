@@ -25,7 +25,7 @@ cleanup() {
 trap cleanup EXIT
 
 # 1. Empty container file, attached without mounting, formatted with our UUID.
-hdiutil create -size "$SIZE" -fs none -type SPARSE -layout NONE "$SPARSE"
+hdiutil create -size "$SIZE" -type SPARSE -layout NONE "$SPARSE"
 DEV="$(hdiutil attach -nomount -nobrowse "$SPARSE" | awk '{print $1}' | head -n 1)"
 test -n "$DEV"
 newfs_apfs -U "$VOLUUID" -v "$VOLNAME" "$DEV"
