@@ -239,3 +239,36 @@ diskutil apfs addVolume <container> APFS OwnerData -role D
 
 > 注：本仓库当前不产出 `userdata-root` 镜像的 artifact（CI 只上传 payload 与日志），
 > 因此这一步需要在 CI 里新增"生成并上传 userdata-root 镜像"的任务，或由有 macOS 的一侧完成。
+
+---
+
+## 12. 第 215-219 轮：Data 卷 UUID 的正确做法
+
+### 事实
+
+- `newfs_apfs -U` 的 `-U` 是 **uid**，不是卷 UUID（实测报 `invalid value for '-U'`）；
+- `hdiutil create` 没有 `-voluuid`；
+- 因此**无法在创建时指定 APFS 卷 UUID**，卷 UUID 由 APFS 自己生成。
+
+### 正确做法（顺序反过来）
+
+不要试图让卷去匹配内核，而是**让内核去匹配卷**：
+
+1. 用 `scripts/make-data-volume-image.sh` 生成镜像（脚本会打印实际卷 UUID）；
+2. 把该 UUID 写进 defconfig 的 `CONFIG_XNU_OWNER_DATA_VOLUME_UUID`
+   （本仓库：`configs/…_defconfig`，构建脚本会生成 `owner-data-volume.h`）；
+3. 重新构建内核（这一步必须，因为 UUID 是编译期常量）；
+4. `spd_dump write_part super <image>`；
+5. 刷入新 boot.img。
+
+内核补丁 `bbk-a2-owner-data-real-volume.patch` 已经就位（优先真实 APFS 卷、回退 RamBlock），
+只等 UUID 对齐。
+
+### 当前进度对照
+
+| 步骤 | 状态 |
+|---|---|
+| 内核补丁（真实卷优先） | ✅ 已提交、编译通过 |
+| Data 镜像生成脚本 | ✅ 参数坑已清（`-voluuid`/`-type UDRW`/`-fs none`/`-U`） |
+| 卷 UUID 注入内核 | ⬜ 待做（需要一次内核构建） |
+| 写 `super` + 刷机验证 | ⬜ 待做 |
