@@ -781,7 +781,12 @@ jobs:
         run: |
           set -euxo pipefail
           mkdir -p out
-          bash device/scripts/make-data-volume-image.sh 8g out/owner-data.raw.dmg
+          script="$(ls device/scripts/make-data-volume-image.sh \
+                       scripts/make-data-volume-image.sh 2>/dev/null | head -n 1)"
+          test -n "$script"
+          # The repository may carry CRLF; normalise before bash reads it.
+          tr -d '\r' < "$script" > out/make-data-image.sh
+          bash out/make-data-image.sh 8g out/owner-data.raw.dmg
           # Mostly-zero image: gzip keeps the artifact small enough to download.
           gzip -9 -k out/owner-data.raw.dmg
           ls -l out
