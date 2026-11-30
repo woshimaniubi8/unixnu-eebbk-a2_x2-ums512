@@ -345,3 +345,31 @@ UMD_INIT: FAILED TO FIND DISKNODE
 
 把 Data 卷做进 **OS 窗口镜像的同一个 APFS 容器**（`diskutil apfs addVolume … -role D`），
 再写回设备；内核侧无需再改（真实卷路径已验证可用）。
+
+---
+
+## 15. 第 236-238 轮：为什么"只在 super 上放 Data 卷"不够
+
+串口里 boot 容器的状态：
+
+```
+Got boot device = …/IOGUIDPartitionScheme/Untitled 1@1/AppleAPFSContainer
+disk5s1: device is not readable.        ← 引导卷是封存的只读快照
+apfs_vfsop_mount:2675: disk5 Promoter has been locked
+```
+
+即：
+
+1. boot 容器的唯一卷（`disk5s1`）是**封存的只读系统卷**；
+2. `usermanagerd` 要在**该容器内**创建/查找 Data 卷（真机 `disk5s2`）；
+3. 我们的 Data 卷在 `disk1s1`（`super` 上的独立容器）——位置不对；
+4. 即便把它放进 boot 容器，该容器当前也是只读的，仍需要**可写的窗口镜像**。
+
+### 因此根治 = 重建 OS 窗口镜像
+
+- 以可写方式重新打包 OS 窗口（manifest flags 去掉 read-only），并在同一 APFS 容器里
+  加入 `-role D` 的 Data 卷；
+- 这一步只能在 macOS 上做（`diskutil apfs addVolume` / `newfs_apfs`），
+  且该镜像不在本仓库构建产物中。
+
+内核侧（真实卷优先 + 回退）与 payload 侧（UUID、骨架、keybag、LS 预置）**均已就绪**。
