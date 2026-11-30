@@ -57,6 +57,23 @@ PAYLOAD_OVERHEAD = 8 * 1024 * 1024
 # and rejects this Data-backed system service (122.log, c[8]p[1]m[1]e[6]).
 WATCHDOG_LAUNCH_CONSTRAINT_CATEGORY = 5
 
+# UniXNU's own offline Data fixture creates this skeleton so the original
+# usermanagerd can create the system/default/persona records; without
+# db/dslocal and PersonaVolumes keybagd never finishes MKB_INIT, no foreground
+# user 501 appears, and every user-domain service launch fails.
+DATA_SKELETON = (
+    'db', 'db/dslocal', 'db/dslocal/nodes', 'db/dslocal/nodes/Default',
+    'db/dslocal/nodes/Default/users', 'db/dslocal/nodes/Default/groups',
+    'db/dslocal/nodes/Default/config',
+    'containers', 'containers/Data', 'containers/Data/System',
+    'containers/Data/Application', 'containers/Shared',
+    'containers/Shared/SystemGroup',
+    'PersonaVolumes', 'preboot', 'root', 'tmp', 'Library',
+    'keybags', 'keybags/backup',
+    'mobile/Library/Preferences', 'mobile/Library/Caches', 'mobile/Library/Logs',
+    'mobile/Containers', 'mobile/Documents', 'mobile/Media', 'mobile/tmp',
+)
+
 
 def run(command, cwd, check=True, **kwargs):
     print("+ " + " ".join(str(part) for part in command))
@@ -351,6 +368,12 @@ def seed_launchservices_defaults(tree, seed):
     run(["hdiutil", "attach", "-nobrowse", "-readwrite", "-noverify",
          "-mountpoint", str(mount), str(seed)], tree)
     try:
+        # The original usermanagerd needs the Data skeleton before it can
+        # create the system/default/persona records (UniXNU's own offline
+        # fixture does the same); an almost empty Data volume leaves keybagd
+        # in MKB_INIT and every user-domain service launch fails.
+        for rel in DATA_SKELETON:
+            (mount / "private/var" / rel).mkdir(parents=True, exist_ok=True)
         target = mount / "private/var/db/lsd"
         target.mkdir(parents=True, exist_ok=True)
         for name in ("com.apple.lsdidentifiers.plist", "com.apple.lsdschemes.plist"):
@@ -386,7 +409,7 @@ def seed_launchservices_defaults(tree, seed):
             print(f"note: no LaunchServices cache staged at {ls_cache}", flush=True)
         launcher = Path(__file__).resolve().parents[1] / "build/bbk-rbd-launcher"
         if launcher.is_file():
-            ngpu = mount / "ngpu"
+            ngpu = mount / "private/var/ngpu"
             ngpu.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(launcher, ngpu / "rbd-launcher")
             (ngpu / "rbd-launcher").chmod(0o755)
