@@ -28,9 +28,9 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# 1. Fresh APFS container.
-hdiutil create -size "$SIZE" -fs APFS -volname "$VOLNAME" -type SPARSE \
-  -voluuid "$VOLUUID" "$SPARSE"
+# 1. Fresh APFS container.  hdiutil has no -voluuid, so the volume UUID is
+#    whatever APFS assigns; it is printed below for the boot argument.
+hdiutil create -size "$SIZE" -fs APFS -volname "$VOLNAME" -type SPARSE "$SPARSE"
 
 # 2. Mount read-write and lay down the Data skeleton usermanagerd expects.
 mkdir -p "$WORK/mnt"
@@ -61,6 +61,7 @@ printf 'bplist00\xd0\x08\x00\x00\x00\x00\x00\x00\x01\x01\x00\x00\x00\x00\x00\x00
   > "$MNT/db/lsd/com.apple.lsdschemes.plist"
 
 sync
+diskutil info "$MNT" | sed -n 's/.*Volume UUID: *//p' | tee "$WORK/volume-uuid.txt" || true
 hdiutil detach "$MNT"
 
 # 3. Convert the sparse image to a raw image that can be dd'ed to a partition.
