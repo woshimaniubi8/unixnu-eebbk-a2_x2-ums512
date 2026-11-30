@@ -103,3 +103,28 @@ SpringBoard 主线程 (trap=-47 mach_msg2_trap, 32 帧)
 - 串口：COM14 @ 921600，`capture.py` 写 `COM14-921600.log`。
 - 组包：`python build/diag/pack_boot2.py <payload.img> <outdir>`。
 - 构建：GitHub Actions `macos.yml`，`steps=kernel payload`，需要时 `data_seed=true`。
+
+---
+
+## 8. 根本性发现（第 190 轮补充）
+
+当前 `scratch-data.img`（Data 卷）**只有 96 个文件**：
+
+```
+14.21 MB  （目录汇总）
+ 2.70 MB  ngpu/preboot/.../recoverymode@2732~ipad-lightning.im4p
+ 2.00 MB  ngpu/preboot/.../recoverymode@2224~ipad-lightning.im4p
+ 1.34 MB  ngpu/preboot/.../sep-firmware.j2xx.RELEASE.im4p  x4
+ 0.57 MB  ngpu/preboot/.../iBoot.j1xx.RELEASE.im4p         x4
+ 0.16 MB  ngpu/usr-libexec/watchdogd
+```
+
+即：这不是一个"用户数据卷"，而是只有本项目脚本放入的少量文件的**空壳**。
+iOS 的 `/private/var` 本应由首次开机初始化生成（缓存、数据库、容器目录）。
+
+因此 lsd 在首启时必须从零扫描系统卷并建立 LaunchServices 数据库——
+这正是它卡在 `CFBinaryPlist` 解析 + `malloc`/存储锁上的原因，
+SpringBoard 作为 LS 客户端只能一直等待。
+
+**结论：这不是某一个补丁能修好的 bug，而是"空 Data 卷 + 首启初始化在本平台跑不完"。**
+最有效的解法是提供一台已激活 iPad 的 `/private/var` 作为 seed。
