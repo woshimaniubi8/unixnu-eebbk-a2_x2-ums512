@@ -57,8 +57,8 @@ SPAWN_TYPE_REWRITES={
 # M344: xpcproxy maps the daemon but never execs it, and reports no error.
 # Run a tiny signed launcher from the Data seed instead; it execs the daemon.
 PROGRAM_REWRITES={
-    '/System/Library/LaunchDaemons/com.apple.runningboardd.plist':
-        ('/usr/libexec/runningboardd','/private/var/ngpu/rbd-launcher'),
+    # Disabled: pointing the job at the launcher hangs launchd before it
+    # reaches the bootstrap lookup that SpringBoard needs (m350).
 }
 
 def array(text,name):
