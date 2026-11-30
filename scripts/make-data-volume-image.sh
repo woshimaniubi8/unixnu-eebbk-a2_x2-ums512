@@ -28,7 +28,7 @@ trap cleanup EXIT
 hdiutil create -size "$SIZE" -type SPARSE -layout NONE "$SPARSE"
 DEV="$(hdiutil attach -nomount -nobrowse "$SPARSE" | awk '{print $1}' | head -n 1)"
 test -n "$DEV"
-newfs_apfs -U "$VOLUUID" -v "$VOLNAME" "$DEV"
+newfs_apfs -v "$VOLNAME" "$DEV"
 hdiutil detach "$DEV" >/dev/null
 
 # 2. Mount read-write and lay down the Data skeleton usermanagerd expects.
