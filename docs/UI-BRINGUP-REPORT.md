@@ -1,0 +1,105 @@
+# EEBBK A2/X2 (UMS512/T610) — UniXNU 屏幕显示链路：技术交接报告
+
+日期：2026-11-30
+仓库：`woshimaniubi8/unixnu-eebbk-a2_x2-ums512`（device 子目录 = `_publish`）
+当前主线：`dd8690a`（可构建）
+设备状态：可刷写、可抓串口；屏幕停在 Apple 图标
+
+---
+
+## 1. 目标
+
+让设备在已打通的 Mali GPU / Metal 硬件链路上，显示 SpringBoard 的可用系统 UI，
+而不是停在 Apple 图标；包含"合成 surface → 面板扫描输出"的正确路由。
+
+---
+
+## 2. 已确认可用（有证据）
+
+| 环节 | 证据 |
+|---|---|
+| BootROM → FDL1/FDL2 → splloader → U-Boot → cboot → BootShim → EDK2 → UniXNU → DarwinBoot → XNU | 串口启动日志全程通过 |
+| vbmeta / AVB 校验 | 用 `avbtool add_hash_footer --algorithm NONE --salt <64×0>` 重签后 U-Boot 不再报 `param->a0=-11` |
+| 本地 boot.bin 组包 | `build/diag/pack_boot2.py`：保留 ANDROID! 头与内核区，替换 `BBKLZ4B1` 负载块，重算 AVB footer，产物固定 36,700,160 B |
+| Mali GPU / Metal addon | `kernel.macho.gpuaddon` 可加载（`sheng-gpu-addon=1`），GPU 侧链路此前已验证 |
+| Data seed（RAM disk） | `scratch-data.img`（39,845,888 B）作为 APFS RAM disk 由 BBKA2PAYLOAD 提供 |
+| launchd 缓存改写机制 | `scripts/prepare-mali-metal-launchd.py`，带 `validate()` 与 `test-mali-metal-launchd.py`（PASS） |
+| 信任缓存注入 | `_lsd_interposer_trust_module()` / 启动器 cdhash 注入 bundle，`board.toml` 白名单逐次 pin |
+| launchd 服务拉起（多数） | cfprefsd ×2、backboardd、lsd ×2、containermanagerd ×2、SpringBoard 均有 exec 记录 |
+| **runningboardd** | 把作业 `POSIXSpawnType` 由 `Adaptive` 改为 `Interactive` 后，任务表出现 `ss-task … name=runningboardd` |
+| HostSpecialPort 25 | M170 打点证明 set/get 均正常（此前的"内核未实现"假设已证伪） |
+
+---
+
+## 3. 当前阻塞点
+
+```
+SpringBoard 主线程 (trap=-47 mach_msg2_trap, 32 帧)
+  └─ _xpc_connection_send_message_with_reply_sync（同步等回复）
+       └─ 最后一条 M171 发往 pid=109（lsd）
+            └─ lsd 主线程 trap=398 = open_nocancel，随后系统整体挂起（33 分钟无输出）
+```
+
+- M162 显示 SpringBoard 已完成 `logd`、`notification_center`、`cfprefsd`、`runningboard`、
+  `mobilegestalt`、`distributed_notifications`、**`lsd.mapdb`** 等一连串 bootstrap lookup；
+- 卡点在 **lsd 提供 `com.apple.lsd.mapdb` 服务期间的某个 open 之后**；
+- 该挂起是**真死锁**（不是慢）：日志 33 分钟零增长。
+
+---
+
+## 4. 已排除的可能（每条都有实测）
+
+| 假设 | 结论 | 证据 |
+|---|---|---|
+| LaunchServices 客户端侧 seeding 阻塞 | 已解除 | 预置 `com.apple.lsdidentifiers.plist` / `com.apple.lsdschemes.plist` 后 `FINISH_SEEDING` 归零 |
+| 安装类守护进程未启动 | 已解除 | installd / mobile_installation_proxy / installcoordinationd / appstored 均 exec |
+| cfprefsd 未启动 | 已解除 | 两个实例均 exec |
+| HostSpecialPort 25 缺失 | **证伪** | M170：set 1 次、get 171 次，端口非空 |
+| launchd 未收到 SpringBoard 请求 | **证伪** | M171：`receiver_pid=1`、`rc=0`、`qlen` 0/1 被清空 |
+| posix_spawn 失败 | 证伪 | M174：仅 3 次 ENOENT（pid 7/13/95），无 launchd |
+| execve 失败 | 证伪 | M173：全程 0 条 |
+| 目标可执行文件缺失/权限 | 证伪 | 改 launcher 后 launchd 能定位；路径 `/private/var/ngpu/...` 修正后无 "Missing executable" |
+| 信任缓存拒绝 | 已修 | interposer / launcher 的 cdhash 均已进 bundle 并可查 |
+| runningboardd 未启动 | **已修** | `POSIXSpawnType=Interactive` 后任务表可见 |
+| interposer 注入（DYLD_INSERT） | **无效** | M181 证明 lsd 的 mmap 里从未出现 `bbk-skip-mcm.dylib`（iOS 拒绝向平台二进制插入库） |
+| 存储/readdir 太慢 | 非主因 | 定量：seeding 线程 CPU 占空比 <0.5%，且尾部阻塞在 IPC |
+
+---
+
+## 5. 关键诊断工具（已实现并可用）
+
+| 标记 | 位置 | 作用 |
+|---|---|---|
+| M93 / M96 | `kern_exec.c` | UI 进程线程采样与 stackshot（`bbk-ui-diagnostics=1`） |
+| M140 | `kern_exit.c` | bluetoothd 退出记录 |
+| M161 / M162 | `sleh.c` | SpringBoard 的 mach 发送与 512 字节 body dump |
+| M170 | `kern/host.c` | HOST_CONTAINERD_PORT set/get |
+| M171 / M172 | `ipc_kmsg.c` | 发送侧归属（receiver_pid / qlen）与**投递侧**（含回复） |
+| M173 / M174 | `kern_exec.c` | execve 失败 / posix_spawn 失败（pid+errno） |
+| M175 | `kern_exit.c` | pid≥100 的退出（名称/退出码/信号） |
+| M181 | `kern_mman.c` | mmap 追踪（pid + 路径） |
+
+---
+
+## 6. 继续所需（二选一）
+
+### A. 真实 iPad 的 Data 卷（推荐）
+
+用一台已激活 iPad 的 `/private/var` 做 seed，可整体跳过"首启建库/扫描"这一大类问题。
+现成流程：`scripts/prepare-data-seed.py` 已支持从挂载的 Data 卷生成 seed。
+
+### B. macOS + Mach-O 工具链
+
+对 `lsd`（及 `xpcproxy`）做二进制级定位：
+- 找出 `open_nocancel` 之后的挂起点；
+- 或直接把 `MIFilesystemScanner performScanWithError:` 打补丁成空实现（需重签名 + 信任缓存，流程已在仓库验证）。
+
+---
+
+## 7. 交接提示
+
+- 刷机：`spd_dump.exe --wait 9999 exec_addr 0x3ee8 fdl fdl1-dl.bin 0x5500 fdl fdl2-dl.bin 0x9efffe00 exec erase_part misc write_part boot <boot.bin> reset`，
+  配合 ESP32（`http://192.168.1.61/api/press`）同时按 power + vol_down 13.5 s。
+- 串口：COM14 @ 921600，`capture.py` 写 `COM14-921600.log`。
+- 组包：`python build/diag/pack_boot2.py <payload.img> <outdir>`。
+- 构建：GitHub Actions `macos.yml`，`steps=kernel payload`，需要时 `data_seed=true`。
