@@ -193,3 +193,49 @@ Panicked task … pid 16: usermanagerd
 3. `usermanagerd` 才能找到 disk node 并创建 persona 卷。
 
 这是一项平台级改动（loader + 内核 IOKit），不是单点补丁。
+
+---
+
+## 11. 第 213-214 轮：Data 卷必须在 boot device 的同一个 APFS 容器里
+
+### 实测（m364，内核 real-volume 补丁已生效）
+
+```
+UMD_INIT: Enhanced APFS Mode Set
+UMD_INIT: BootDevice is disk5
+UMD_INIT: FAILED TO FIND DISKNODE
+```
+
+串口里的卷枚举：
+
+```
+Got boot device = …/IOGUIDPartitionScheme/Untitled 1@1/AppleAPFSContainer
+disk5s1: device is not readable.          ← 只有 System 卷
+apfs_vfsop_mount:2675: disk5 Promoter has been locked
+```
+
+**disk5 的容器里只有一个卷（disk5s1 = System），没有 Data 卷。**
+
+### 结论
+
+`usermanagerd` 是在 **boot device 所在的 APFS 容器**里找"共享 Data 卷"；
+真实 iOS 上 System 与 Data 是同一容器里的两个卷（disk5s1 / disk5s2）。
+
+因此：
+
+- 把 Data 放到 `super`（独立容器）**无效**——容器不对；
+- 必须把 Data 卷**加进 OS 所在的 APFS 容器**（`userdata-root` 镜像里的那个容器）。
+
+### 下一步
+
+在 macOS 上对承载 OS 窗口的 `userdata-root.img` 执行：
+
+```
+diskutil apfs addVolume <container> APFS OwnerData -role D
+```
+
+再把该镜像写回设备对应分区。这样 `disk5s2` 才会出现，
+`usermanagerd` 才能找到 disk node，`-apfs_shared_datavolume` 也才有意义。
+
+> 注：本仓库当前不产出 `userdata-root` 镜像的 artifact（CI 只上传 payload 与日志），
+> 因此这一步需要在 CI 里新增"生成并上传 userdata-root 镜像"的任务，或由有 macOS 的一侧完成。
