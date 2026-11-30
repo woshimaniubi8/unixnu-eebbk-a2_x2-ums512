@@ -258,6 +258,17 @@ jobs:
           elif 'AAPL,phandle' not in text:
               raise SystemExit('devicetree.py: phandle anchor not found')
 
+          # The RAM Data seed must not be advertised as ephemeral, otherwise the
+          # OS prints "DEVICE HAS EPHEMERAL DATA VOLUME, SKIP INIT" and never
+          # runs keybagd, the usermanagerd personas or LaunchServices seeding.
+          text = tree.read_text()
+          ephemeral = "chosen.append(('ephemeral-storage', struct.pack('<I', 1)))"
+          if ephemeral in text:
+              tree.write_text(text.replace(
+                  ephemeral, ephemeral.replace("'<I', 1", "'<I', 0"), 1))
+          elif "'ephemeral-storage', struct.pack('<I', 0)" not in text:
+              raise SystemExit('devicetree.py: ephemeral-storage anchor not found')
+
           build = Path('UniXNU/scripts/build-xnu-4k-baseline.sh')
           text = build.read_text()
           guard = 'if [ "$OWNER_CACHE_MOUNT" = 1 ] && [ "$OWNER_ROOT_TRUST" != 1 ]; then'
