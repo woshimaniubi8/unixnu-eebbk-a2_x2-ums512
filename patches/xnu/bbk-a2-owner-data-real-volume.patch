@@ -1,18 +1,22 @@
 --- a/bsd/kern/kern_exec.c
 +++ b/bsd/kern/kern_exec.c
-@@ -7540,11 +7540,19 @@
+@@ -7539,12 +7539,22 @@
+ #if defined(XNU_NATIVE_RAM_BLOCK) && XNU_NATIVE_RAM_BLOCK
  	/* The typed provider supplies logical seed identity for both dense and
  	 * sparse media. A sparse disk has no contiguous logical-byte address. */
- 	if (!native_ram_block_volume_seed(XNU_OWNER_DATA_VOLUME_UUID, &device, device_path,
+-	if (!native_ram_block_volume_seed(XNU_OWNER_DATA_VOLUME_UUID, &device, device_path,
 -	    sizeof(device_path), &base, &size, native_owner_data_seed_sha256)) { error = ENOENT; goto done; }
-+	    sizeof(device_path), &base, &size, native_owner_data_seed_sha256)) {
-+		/* Fall back to a real APFS volume on an eMMC partition.  SdhciBlock
-+		 * resolves the volume UUID through IOMedia, which also gives
-+		 * usermanagerd the disk node a RamBlock device never publishes. */
-+		if (!native_verified_block_volume_device(XNU_OWNER_DATA_VOLUME_UUID, &device,
-+		    device_path, sizeof(device_path))) { error = ENOENT; goto done; }
++	if (native_verified_block_volume_device(XNU_OWNER_DATA_VOLUME_UUID, &device,
++	    device_path, sizeof(device_path))) {
++		/* A real APFS volume on an eMMC partition wins: it publishes an
++		 * IOMedia disk node, which usermanagerd needs and a RamBlock
++		 * device never provides. */
 +		base = 0;
 +		size = 0;
++	} else if (!native_ram_block_volume_seed(XNU_OWNER_DATA_VOLUME_UUID, &device,
++	    device_path, sizeof(device_path), &base, &size, native_owner_data_seed_sha256)) {
++		error = ENOENT;
++		goto done;
 +	}
  	printf("bbk data: uuid=%s device=%s size=%llu\n", XNU_OWNER_DATA_VOLUME_UUID, device_path,
  	    (unsigned long long)size);
