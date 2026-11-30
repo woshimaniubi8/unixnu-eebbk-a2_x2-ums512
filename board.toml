@@ -125,6 +125,13 @@ trust_cache_sha256 = ["b6e33bb7fa0c5f71dc59cf0c4f4c2cd2b5f0f9faeb4c6fcc9ad1b11f7
 chip_id = "512"
 unique_chip_id = "required"
 
+# The RAM Data seed must NOT be advertised as ephemeral: with
+# hw.ephemeral_storage in /chosen the OS prints
+# "DEVICE HAS EPHEMERAL DATA VOLUME, SKIP INIT" and never runs keybagd,
+# the usermanagerd personas or LaunchServices seeding.  UniXNU passes
+# --persistent-data through this option.
+persistent_data = true
+
 # APFS SYSTEM volume UUID of the OS window in userdata-root.img
 # (extracted from the iPadOS 17.7.11 restore image); XNU matches the
 # IOMedia UUID through /chosen/root-matching.
