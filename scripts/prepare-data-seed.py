@@ -365,6 +365,25 @@ def seed_launchservices_defaults(tree, seed):
             print(f"seed lsd MCM interposer: {libdir / 'bbk-skip-mcm.dylib'}", flush=True)
         else:
             print(f"warning: lsd MCM interposer not built: {interposer}", file=sys.stderr)
+        # Optional: a LaunchServices database taken from an activated iPad.
+        # lsd then starts with a finished store instead of building one from an
+        # almost empty Data volume, which is the step that never completes here.
+        ls_cache = Path(__file__).resolve().parents[1] / "build/ls-cache"
+        if ls_cache.is_dir():
+            targets = (mount / "db/lsd",
+                       mount / "mobile/Library/Caches/com.apple.LaunchServices")
+            copied = 0
+            for target in targets:
+                target.mkdir(parents=True, exist_ok=True)
+                for item in sorted(ls_cache.iterdir()):
+                    if not item.is_file():
+                        continue
+                    shutil.copyfile(item, target / item.name)
+                    copied += 1
+                    print(f"seed LaunchServices cache: {target / item.name}", flush=True)
+            print(f"seed LaunchServices cache files: {copied}", flush=True)
+        else:
+            print(f"note: no LaunchServices cache staged at {ls_cache}", flush=True)
         launcher = Path(__file__).resolve().parents[1] / "build/bbk-rbd-launcher"
         if launcher.is_file():
             ngpu = mount / "ngpu"
