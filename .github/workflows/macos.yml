@@ -27,6 +27,7 @@ on:
           - mali metal deploy
           - mali metal trace
           - mali metal surface access
+          - data image
         default: kernel payload
       runner:
         description: Official GitHub macOS runner pool; all kernels/components explicitly target ARM64 regardless of host CPU
@@ -770,6 +771,25 @@ jobs:
     with:
       signature_only: ${{ inputs.steps == 'mali metal signature' }}
       prepare_deployment: ${{ inputs.steps == 'mali metal deploy' }}
+
+  data_image:
+    if: inputs.steps == 'data image'
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build a raw APFS Data image for a real partition
+        run: |
+          set -euxo pipefail
+          mkdir -p out
+          bash device/scripts/make-data-volume-image.sh 8g out/owner-data.raw.dmg
+          # Mostly-zero image: gzip keeps the artifact small enough to download.
+          gzip -9 -k out/owner-data.raw.dmg
+          ls -l out
+          shasum -a 256 out/owner-data.raw.dmg out/owner-data.raw.dmg.gz | tee out/SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: data-image
+          path: out/
 
   mali_probe:
     if: inputs.steps == 'mali probe'
