@@ -44,7 +44,7 @@ CONFIG_XNU_OWNER_DATA_MOUNT=y
 # `super` (UUID BEC88D52-384B-4C60-96EF-FEC648F0725F) resolves through IOMedia
 # but its mount() returns ENOENT, and native_owner_data_prepare() does not yet
 # fall back after a failed mount.  Pin the seed UUID until that fallback lands.
-CONFIG_XNU_OWNER_DATA_VOLUME_UUID="BEC88D52-384B-4C60-96EF-FEC648F0725F"
+CONFIG_XNU_OWNER_DATA_VOLUME_UUID="11111111-2222-3333-4444-555555555555"
 
 # Offline-owner dyld shared cache path (milestone 8).
 #
