@@ -128,3 +128,31 @@ SpringBoard 作为 LS 客户端只能一直等待。
 
 **结论：这不是某一个补丁能修好的 bug，而是"空 Data 卷 + 首启初始化在本平台跑不完"。**
 最有效的解法是提供一台已激活 iPad 的 `/private/var` 作为 seed。
+
+---
+
+## 9. 已就绪的"成品 LS 缓存"接入口（第 192 轮）
+
+`scripts/prepare-data-seed.py` 现在支持：若存在 `build/ls-cache/` 目录，则把其中**所有文件**复制到 seed 的：
+
+```
+/private/var/db/lsd/
+/private/var/mobile/Library/Caches/com.apple.LaunchServices/
+```
+
+因此只要把一台已激活 iPad 的下列文件放进 `build/ls-cache/`，构建会自动带入：
+
+```
+com.apple.launchservices.*.csstore        （launchd/LS 数据库本体）
+com.apple.lsdidentifiers.plist
+com.apple.lsdschemes.plist
+com.apple.LaunchServices.plist
+```
+
+构建命令不变：
+
+```
+steps = "kernel payload"   data_seed = true
+```
+
+刷入后 lsd 应直接命中现成数据库，跳过"从零建库"这一步。
