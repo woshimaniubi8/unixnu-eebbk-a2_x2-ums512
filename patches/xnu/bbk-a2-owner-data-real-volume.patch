@@ -32,7 +32,7 @@
  #else
  	device = mdevlookup(0);
  	if (device == NODEV || mdevgetrange(0, &base, &size) || base < VM_MIN_KERNEL_ADDRESS ||
-@@ -7575,6 +7586,19 @@
+@@ -7575,6 +7586,21 @@
  	    (error = copyout(payload, request.data, sizeof(payload)))) goto done;
  	native_owner_data_stage = 2;
  	error = mount(p, &request, &result);
@@ -44,7 +44,9 @@
 +		if (native_ram_block_volume_seed(XNU_OWNER_DATA_VOLUME_UUID, &device, device_path,
 +		    sizeof(device_path), &base, &size, native_owner_data_seed_sha256)) {
 +			strlcpy(native_owner_data_device_path, device_path, sizeof(native_owner_data_device_path));
-+			if (copyout(device_path, spec, strlen(device_path) + 1) == 0) {
++			memcpy(payload, &spec, sizeof(spec));
++				if (copyout(payload, request.data, sizeof(payload)) == 0 &&
++				    copyout(device_path, spec, strlen(device_path) + 1) == 0) {
 +				error = mount(p, &request, &result);
 +			}
 +		}
