@@ -16,6 +16,7 @@ VOLUUID="${3:-11111111-2222-3333-4444-555555555555}"
 VOLNAME="OwnerData"
 WORK="$(mktemp -d)"
 RAW="$WORK/owner-data.raw.dmg"
+SPARSE="$WORK/owner-data.sparseimage"
 
 cleanup() {
   hdiutil detach "$WORK/mnt" >/dev/null 2>&1 || true
@@ -24,15 +25,15 @@ cleanup() {
 trap cleanup EXIT
 
 # 1. Empty container file, attached without mounting, formatted with our UUID.
-hdiutil create -size "$SIZE" -fs none -type UDRW -layout NONE "$RAW"
-DEV="$(hdiutil attach -nomount -nobrowse "$RAW" | awk '{print $1}' | head -n 1)"
+hdiutil create -size "$SIZE" -fs none -type SPARSE -layout NONE "$SPARSE"
+DEV="$(hdiutil attach -nomount -nobrowse "$SPARSE" | awk '{print $1}' | head -n 1)"
 test -n "$DEV"
 newfs_apfs -U "$VOLUUID" -v "$VOLNAME" "$DEV"
 hdiutil detach "$DEV" >/dev/null
 
 # 2. Mount read-write and lay down the Data skeleton usermanagerd expects.
 mkdir -p "$WORK/mnt"
-hdiutil attach -nobrowse -readwrite -mountpoint "$WORK/mnt" "$RAW"
+hdiutil attach -nobrowse -readwrite -mountpoint "$WORK/mnt" "$SPARSE"
 MNT="$WORK/mnt"
 for rel in \
   db db/dslocal db/dslocal/nodes db/dslocal/nodes/Default \
@@ -60,4 +61,6 @@ sync
 diskutil info "$MNT" | sed -n 's/.*Volume UUID: *//p' | tee "$WORK/volume-uuid.txt" || true
 hdiutil detach "$MNT"
 
+hdiutil convert "$SPARSE" -format UDRW -o "$RAW"
+mv "$RAW" "$OUT"
 echo "wrote $OUT with volume UUID $VOLUUID"
