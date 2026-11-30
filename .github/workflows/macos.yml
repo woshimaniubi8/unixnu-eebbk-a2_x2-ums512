@@ -559,6 +559,12 @@ jobs:
           # bootstrap, which is exactly the m326 hang.  Ad-hoc sign it.
           codesign --force --sign - "$GITHUB_WORKSPACE/device/build/bbk-skip-mcm.dylib"
           codesign -d --verbose=2 "$GITHUB_WORKSPACE/device/build/bbk-skip-mcm.dylib" 2>&1 | head -5
+          # xpcproxy declines to exec runningboardd on this image; launchd runs
+          # this launcher instead and the launcher execs the daemon itself.
+          xcrun --sdk iphoneos clang -target arm64-apple-ios17.0 \
+            -o "$GITHUB_WORKSPACE/device/build/bbk-rbd-launcher" \
+            "$GITHUB_WORKSPACE/device/scripts/bbk-rbd-launcher.c"
+          codesign --force --sign - "$GITHUB_WORKSPACE/device/build/bbk-rbd-launcher"
 
       - name: Prepare the Data seed
         env:

@@ -253,6 +253,9 @@ def build_trust_bundle(tree, device, output, signed_watchdogd=None):
     interposer = Path(device) / "build/bbk-skip-mcm.dylib" if device else None
     if interposer is not None and interposer.is_file():
         modules.insert(0, _lsd_interposer_trust_module(_cdhash(interposer)))
+    launcher = Path(device) / "build/bbk-rbd-launcher" if device else None
+    if launcher is not None and launcher.is_file():
+        modules.insert(0, _lsd_interposer_trust_module(_cdhash(launcher)))
     bundle = _pack_trust_modules(modules)
     digest = hashlib.sha256(bundle).hexdigest()
     allowed = board.get("payload", {}).get("trust_cache_sha256", [])
@@ -362,6 +365,15 @@ def seed_launchservices_defaults(tree, seed):
             print(f"seed lsd MCM interposer: {libdir / 'bbk-skip-mcm.dylib'}", flush=True)
         else:
             print(f"warning: lsd MCM interposer not built: {interposer}", file=sys.stderr)
+        launcher = Path(__file__).resolve().parents[1] / "build/bbk-rbd-launcher"
+        if launcher.is_file():
+            ngpu = mount / "private/var/ngpu"
+            ngpu.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(launcher, ngpu / "rbd-launcher")
+            (ngpu / "rbd-launcher").chmod(0o755)
+            print(f"seed runningboardd launcher: {ngpu / 'rbd-launcher'}", flush=True)
+        else:
+            print(f"warning: runningboardd launcher not built: {launcher}", file=sys.stderr)
     finally:
         run(["hdiutil", "detach", str(mount)], tree, check=False)
 

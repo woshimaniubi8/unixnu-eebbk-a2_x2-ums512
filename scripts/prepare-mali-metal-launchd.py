@@ -54,6 +54,13 @@ SPAWN_TYPE_REWRITES={
     '/System/Library/LaunchDaemons/com.apple.runningboardd.plist':('Adaptive','Interactive'),
 }
 
+# M344: xpcproxy maps the daemon but never execs it, and reports no error.
+# Run a tiny signed launcher from the Data seed instead; it execs the daemon.
+PROGRAM_REWRITES={
+    '/System/Library/LaunchDaemons/com.apple.runningboardd.plist':
+        ('/usr/libexec/runningboardd','/private/var/ngpu/rbd-launcher'),
+}
+
 def array(text,name):
     match=re.search(r'(?s)\+    static const uint8_t '+name+r'\[(?:32)?\] = \{(.*?)\n\+    \};',text)
     if not match:raise ValueError('Missing cache array '+name)
@@ -92,6 +99,11 @@ def validate(config,require_job):
         entry = old['LaunchDaemons'].get(job_path)
         if isinstance(entry, dict):
             entry['POSIXSpawnType'] = original
+    for job_path,(original,_replacement) in PROGRAM_REWRITES.items():
+        entry = old['LaunchDaemons'].get(job_path)
+        if isinstance(entry, dict):
+            entry['Program'] = original
+            entry.pop('ProgramArguments', None)
     for path in STATS_JOBS:
         target=old['LaunchDaemons'][path]
         env=target.get('EnvironmentVariables',{})
@@ -170,6 +182,11 @@ def prepare(path, remove_job=False):
         entry = desired['LaunchDaemons'].get(job_path)
         if isinstance(entry, dict):
             entry['POSIXSpawnType'] = replacement
+    for job_path,(_original,replacement) in PROGRAM_REWRITES.items():
+        entry = desired['LaunchDaemons'].get(job_path)
+        if isinstance(entry, dict):
+            entry['Program'] = replacement
+            entry.pop('ProgramArguments', None)
     for target in STATS_JOBS:
         # Viva's own opt-out prevents its optional Manager statistics page
         # from calling umask(0) inside Apple's restricted UI services.
