@@ -367,7 +367,7 @@ def seed_launchservices_defaults(tree, seed):
             print(f"warning: lsd MCM interposer not built: {interposer}", file=sys.stderr)
         launcher = Path(__file__).resolve().parents[1] / "build/bbk-rbd-launcher"
         if launcher.is_file():
-            ngpu = mount / "private/var/ngpu"
+            ngpu = mount / "ngpu"
             ngpu.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(launcher, ngpu / "rbd-launcher")
             (ngpu / "rbd-launcher").chmod(0o755)
