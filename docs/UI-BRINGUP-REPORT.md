@@ -272,3 +272,40 @@ diskutil apfs addVolume <container> APFS OwnerData -role D
 | Data 镜像生成脚本 | ✅ 参数坑已清（`-voluuid`/`-type UDRW`/`-fs none`/`-U`） |
 | 卷 UUID 注入内核 | ⬜ 待做（需要一次内核构建） |
 | 写 `super` + 刷机验证 | ⬜ 待做 |
+
+---
+
+## 13. 第 222-225 轮：真实卷查找成功但挂载失败 → 需要"挂载失败也回退"
+
+### 实测
+
+刷入 UUID 对齐版内核（`CONFIG_XNU_OWNER_DATA_VOLUME_UUID="BEC88D52-384B-4C60-96EF-FEC648F0725F"`，
+`super` 上也是同一 UUID 的 APFS 容器）后：
+
+```
+panic(cpu 0 caller 0xfffffff00782bf48):
+    offline scratch Data mount failed: 2 @kern_exec.c:26239
+```
+
+`errno 2 = ENOENT`。
+
+### 判读
+
+- 补丁**生效了**（否则会像以前一样直接用 RamBlock、不会走到这条失败路径）；
+- 但"按 UUID 找到卷"之后 **mount() 失败**，而当前补丁只在**查找失败**时回退 RamBlock，
+  **挂载失败时没有回退**，于是直接 panic。
+
+### 下一步（明确的一处改动）
+
+把 `native_owner_data_prepare()` 改成"**挂载成功才算数**"：
+
+1. 先尝试真实卷（`native_verified_block_volume_device` + `mount`）；
+2. `mount` 失败 → 清掉该设备，回退 RamBlock（原来的路径）；
+3. 只有两者都失败才返回错误。
+
+这样即使真实卷路径暂时不通，设备也仍然能启动到"usermanagerd 前"的已知状态。
+
+### 设备当前状态
+
+已回刷已知可启动的 `boot.bin`（m364 版本）：
+`MKB_INIT` 完成、`usermanagerd` 仍在 `FAILED TO FIND DISKNODE` 处 panic —— 即回到第 11 节的状态。
