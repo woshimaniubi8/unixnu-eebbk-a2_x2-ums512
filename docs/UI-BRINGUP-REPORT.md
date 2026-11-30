@@ -156,3 +156,40 @@ steps = "kernel payload"   data_seed = true
 ```
 
 刷入后 lsd 应直接命中现成数据库，跳过"从零建库"这一步。
+
+---
+
+## 10. 第 200-201 轮：首启初始化已打通，新阻塞是"Data 卷没有磁盘节点"
+
+### 已达成（本轮新增）
+
+- ADT 不再写 `ephemeral-storage`（CI 直接在 UniXNU `devicetree.py` 上改），
+  串口里的 `DEVICE HAS EPHEMERAL DATA VOLUME, SKIP INIT` **消失**；
+- seed 里预置 `/private/var/keybags/systembag.kb`（空 plist）后：
+  ```
+  MKB_INIT: No system keybag loaded.
+  MKB_INIT: Setup allow list: …
+  ****** DONE MKB_INIT ****
+  ```
+  **keybagd 首次完成 MKB_INIT**（这是 UniXNU 官方验收检查点之一）。
+
+### 新阻塞
+
+```
+panic(cpu 0 caller …): userspace panic: FAILED TO FIND DISKNODE
+Panicked task … pid 16: usermanagerd
+```
+
+`usermanagerd` 通过 IOKit 枚举 **IOMedia（磁盘节点，带 BSD 名称/卷 UUID）** 来定位 Data 卷，
+而我们的 Data 卷是 RamBlock 内存盘——**在 IOKit 里没有 IOMedia 对象**。
+（UniXNU 驱动源码中对 IOMedia / kIOMediaUUIDKey 的引用数为 0。）
+
+### 结论
+
+继续推进需要把 Data 卷从"内存盘"换成"真实分区"：
+
+1. 在 macOS 上生成 APFS 容器（`newfs_apfs`），写入 `super`（8192 MB）或 `userdata` 分区；
+2. 让内核把 Data 卷挂到该分区，由 SdhciBlock 发布标准 IOMedia；
+3. `usermanagerd` 才能找到 disk node 并创建 persona 卷。
+
+这是一项平台级改动（loader + 内核 IOKit），不是单点补丁。
