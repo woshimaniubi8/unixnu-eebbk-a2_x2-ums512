@@ -1,7 +1,7 @@
 diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
 --- a/bsd/kern/kern_exit.c
 +++ b/bsd/kern/kern_exit.c
-@@ -1892,6 +1892,14 @@
+@@ -1892,6 +1892,17 @@
  	task_t task = proc_task(p);
  
  
@@ -11,6 +11,9 @@ diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
 +		    PROC_HAS_EXITREASON(p) ? p->p_exit_reason->osr_namespace : 0,
 +		    PROC_HAS_EXITREASON(p) ? (unsigned long long)p->p_exit_reason->osr_code : 0,
 +		    PROC_HAS_EXITREASON(p) ? exit_reason_get_string_desc(p->p_exit_reason) : "none");
++	} else if (proc_getpid(p) >= 100) {
++		printf("M175 exit: pid=%d name=%s raw=0x%x exited=%u status=%d signal=%d\n",
++		    proc_getpid(p), proc_best_name(p), rv, WIFEXITED(rv), WEXITSTATUS(rv), WTERMSIG(rv));
 +	}
 +
  	if (p->p_crash_behavior != 0 || p == initproc) {
