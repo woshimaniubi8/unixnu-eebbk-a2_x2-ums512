@@ -81,7 +81,11 @@ if args.root_match_volume_uuid:
            args.root_match_volume_uuid.upper() + '</string></dict></dict>\0')
     chosen.append(prop('root-matching', xml.encode()))
 if args.data_ramdisk or args.packed_data_ramdisk:
-    chosen.append(prop('ephemeral-storage', u32(1)))
+    # The Data volume is a RAM disk, but it must NOT be advertised as
+    # ephemeral: with hw.ephemeral_storage set, the OS prints
+    # "DEVICE HAS EPHEMERAL DATA VOLUME, SKIP INIT" and never runs keybagd,
+    # the usermanagerd personas or LaunchServices seeding.
+    chosen.append(prop('ephemeral-storage', u32(0)))
 memory_map = [node('memory-map', [prop('RAMDisk', bytes(16)), prop('PackedRAMDisk', bytes(16)), prop('TrustCache', bytes(16))])]
 
 arm_io = node('arm-io', [prop('device_type', b'arm-io\0'), prop('#address-cells', u32(2)),
