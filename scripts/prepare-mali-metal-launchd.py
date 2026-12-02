@@ -47,6 +47,14 @@ FORCE_START_JOBS = [
 STATS_JOBS=('/System/Library/LaunchDaemons/com.apple.backboardd.plist',
             '/System/Library/LaunchDaemons/com.apple.SpringBoard.plist')
 
+# usermanagerd panics with "FAILED TO FIND DISKNODE" on this board: it wants the
+# Data volume inside the boot device's APFS container, and this platform only
+# has it in a separate container.  Keep the daemon out of the boot path so the
+# rest of the system (SpringBoard, backboardd) can run without the panic.
+DISABLE_JOBS = [
+    '/System/Library/LaunchDaemons/com.apple.usermanagerd.plist',
+]
+
 # M342: runningboardd already carries RunAtLoad and KeepAlive, yet launchd
 # never execs it on this bring-up while backboardd (POSIXSpawnType
 # Interactive) always starts.  Move it onto the same spawn path.
@@ -95,6 +103,10 @@ def validate(config,require_job):
         entry = old['LaunchDaemons'].get(job_path)
         if isinstance(entry, dict):
             entry.pop('RunAtLoad', None)
+    for job_path in DISABLE_JOBS:
+        entry = old['LaunchDaemons'].get(job_path)
+        if isinstance(entry, dict):
+            entry.pop('Disabled', None)
     for job_path,(original,_replacement) in SPAWN_TYPE_REWRITES.items():
         entry = old['LaunchDaemons'].get(job_path)
         if isinstance(entry, dict):
@@ -178,6 +190,10 @@ def prepare(path, remove_job=False):
         entry = desired['LaunchDaemons'].get(job_path)
         if entry is not None:
             entry['RunAtLoad'] = True
+    for job_path in DISABLE_JOBS:
+        entry = desired['LaunchDaemons'].get(job_path)
+        if isinstance(entry, dict):
+            entry['Disabled'] = True
     for job_path,(_original,replacement) in SPAWN_TYPE_REWRITES.items():
         entry = desired['LaunchDaemons'].get(job_path)
         if isinstance(entry, dict):
