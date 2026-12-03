@@ -450,3 +450,44 @@ erase install 并 panic。
 
 **下一步必须拿到一份真实 `/private/var`（或至少其 `db/` 子树）**，
 否则这一步无法在纯合成数据上推进。
+
+---
+
+## 18. 第 261-266 轮：usermanagerd 的 panic 被降级，系统首次带病存活并跑起 SpringBoard
+
+### 补丁（`bbk-a2-ignore-umd-panic.patch`）
+
+在 `reboot_kernel()` 里对该 panic 直接返回 `EBUSY`（不再走向 `panic_kernel` 与
+`force_reboot` 兜底）：
+
+```c
+if (message && strncmp(message, "UserManagement", 14) == 0) {
+        printf("bbk: ignoring userspace panic: %s\n", message);
+        return EBUSY;
+}
+```
+
+### 实测（m393）
+
+```
+bbk: ignoring userspace panic: UserManagement early boot task Erase Install or normal boot, no USerSessions to Load...
+panic: 0
+MKB DONE: 2
+SpringBoard 相关行: 41+
+M151 display: cpu frame=1..6（持续出帧）
+M142 bt path: pid=30 … /var/mobile/Library/SpringBoard/applicationstate.plist
+bbk exec-image: pid=… name=xpcproxy（服务不断拉起）
+```
+
+对比上一版（m392）：4,148 行即 panic、0 帧。
+
+### 结论
+
+- 系统**不再因 usermanagerd 的会话缺失而停机**；
+- SpringBoard（pid 30）确实在运行、读写自己的状态、拉起 `assetsd` 等服务；
+- 显示路径在出帧（frame 递增到 6 后趋于静止，内容未变时不再刷新）。
+
+### 仍待确认
+
+屏幕实际画面（是否仍停在 Apple 图标）需要人眼确认；若仍无画面，
+下一步应查 backboardd 的合成输出与 `A2GopDisplay` 的扫描输出寄存器状态。
