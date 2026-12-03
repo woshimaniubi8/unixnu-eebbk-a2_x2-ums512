@@ -373,3 +373,51 @@ apfs_vfsop_mount:2675: disk5 Promoter has been locked
   且该镜像不在本仓库构建产物中。
 
 内核侧（真实卷优先 + 回退）与 payload 侧（UUID、骨架、keybag、LS 预置）**均已就绪**。
+
+---
+
+## 16. 第 257-259 轮：`usermanagerd` 已越过 DISKNODE，卡在"没有用户会话"
+
+### 关键进展
+
+用本机 macOS（docker-osx）直接在 OS 窗口的 APFS 容器里加了 Data 卷（`-role D`，改名 `Data`），
+重建 `userdata-root.img` 并写入设备后，串口首次出现：
+
+```
+UMD_INIT: Container: disk5, volumeDiskNode:disk5s2
+UMD_INIT: Found DiskNode: disk5s2 within the Container     ← ✅ 找到 disk node
+UMD_INIT: Volume is UnEncrypted
+UMD_INIT: IS Encrypted FALSE
+UMD_INIT: FAILED TO FIND DISKNODE for USER VOLUME, may be shared iPad, skipping..
+UMD_INIT: LOADING USER SESSIONS
+```
+
+**致命的 `FAILED TO FIND DISKNODE` 已消失**（只剩非致命变体）。
+
+### 新失败点
+
+```
+UMD_INIT: LoadAllUserSessions: diskLoadUserSessions failed
+UMD_INIT: Erase Install or normal boot, no USerSessions to Load...
+panic: userspace panic: UserManagement early boot task Erase Install or normal boot, no USerSessions to Load...
+```
+
+### 已排除的假设（均有实测）
+
+| 假设 | 结果 |
+|---|---|
+| Data 卷不在 boot 容器 | ✅ 已修正（disk5s2 同容器） |
+| 卷名不是 `Data` | 已改名 `Data`，触发了 `Found DiskNode` |
+| OS 窗口只读（manifest flags=1） | 已改为可写（flags=0），无变化 |
+| 缺 `diskarbitrationd` | 已加入强制启动，无变化 |
+| 缺 `mobile` 用户记录（普通键名 / dslocal 标准键名，含 binary plist） | 均无变化 |
+| 缺 `-apfs_shared_datavolume` | 已加，无变化 |
+
+### 下一步方向
+
+UniXNU 文档（dodge.md）说他们的 Data seed 保留了 **198 个初始安装条目**，
+而不仅是空骨架。`usermanagerd` 的 `UMDPersonaManifest` 需要这套"首启数据"才能在
+`diskLoadUserSessions` 成功，否则被判定为 erase install 并 panic。
+
+因此需要：**一份真机/完整安装的 `/private/var` 内容**（至少含
+`db/dslocal`、`db/com.apple.xpc.launchd`、persona manifest、keybags 的完整初始态）。
