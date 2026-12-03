@@ -787,7 +787,8 @@ jobs:
           set -euxo pipefail
           mkdir -p work
           curl -L --retry 3 -o work/ipsw.zip "${{ inputs.ipsw_url }}"
-          unzip -o work/ipsw.zip -d work '044-76040-038.dmg' '044-76034-038.dmg'
+          unzip -o work/ipsw.zip -d work '044-76040-038.dmg' '044-76034-038.dmg' '044-76040-038.dmg.json' '044-76034-038.dmg.json' || \
+            unzip -o work/ipsw.zip -d work '044-76040-038*' '044-76034-038*'
           ls -l work
       - name: Add the Data volume to the OS container
         run: |
@@ -809,6 +810,9 @@ jobs:
           mkdir -p .cache/firmware/target-volumes
           cp work/os-writable.dmg .cache/firmware/target-volumes/044-76040-038.dmg
           cp work/044-76034-038.dmg .cache/firmware/target-volumes/
+          # The builder reads a sibling .json record for each dmg.
+          cp work/*.dmg.json .cache/firmware/target-volumes/ 2>/dev/null || true
+          ls -l .cache/firmware/target-volumes
           python3 scripts/build-userdata-root-image.py --output work/userdata-root.img
           ls -l work/userdata-root.img
       - name: Split for upload
