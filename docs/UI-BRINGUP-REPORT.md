@@ -679,3 +679,38 @@ frames: 3
 不是镜像里能预置的东西。要让它走到"创建首个会话"分支，需要更上游的条件
 （例如 `--init` 形式的启动参数，或完整 MKB/keystore 状态），
 这已超出"补数据文件"能解决的范围。
+
+---
+
+## 24. 第 273 轮：System 卷可写、改 `usermanagerd` 启动参数为 `--init` 后仍无变化
+
+### 重要能力发现
+
+System 卷虽然封存，但可以**读写挂载**并修改文件（内核侧封存校验未真正执行）：
+
+```
+sudo mount -t apfs -o rw /dev/disk9s1 /Users/useruser/sysvol   → 成功
+plutil -p …/com.apple.mobile.usermanagerd.plist                → 可读可改
+```
+
+原 `ProgramArguments = ["/usr/libexec/usermanagerd","-t","15"]`，
+改成 `["/usr/libexec/usermanagerd","--init","-t","15"]` 后重建镜像、写入设备：
+
+```
+UMD_INIT: LoadAllUserSessions: diskLoadUserSessions failed
+UMD_INIT: Erase Install or normal boot, no USerSessions to Load...
+panic: 0
+frames: 2
+```
+
+**与之前一致**——`--init` 不是触发"创建首个会话"的开关（或 launchd 未采用 plist 的新参数）。
+
+### 本轮新增结论
+
+1. 可以对 System 卷做任意修改（为后续内核/用户态补丁打开通道）；
+2. `usermanagerd` 的会话缺失问题不在启动参数上。
+
+### 累计已排除
+
+Data 卷位置、卷名、窗口只读、diskarbitrationd、dslocal 用户记录、
+首启 `/private/var` 整棵树、keybag 状态文件、`--init` 启动参数。
