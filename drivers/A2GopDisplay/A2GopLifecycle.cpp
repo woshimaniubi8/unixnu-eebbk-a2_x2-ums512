@@ -460,6 +460,16 @@ __attribute__((noinline)) bool native_legacy_gop_mapping_observed(IOService *obj
     native_legacy_gop_physical=mapping->getPhysicalAddress();native_legacy_gop_bytes=mapping->getLength();
     native_legacy_gop_width=width;native_legacy_gop_height=height;
     native_legacy_gop_mapping_checkpoint();
+    // Bring-up aid: paint the scanout buffer a solid colour so the panel path
+    // can be told apart from a compositor that never submits a frame.
+    unsigned paint=0;PE_parse_boot_argn("bbk-paint",&paint,sizeof(paint));
+    if(paint && native_legacy_gop_virtual && native_legacy_gop_bytes){
+        volatile uint32_t *pixels=(volatile uint32_t *)native_legacy_gop_virtual;
+        uint64_t count=native_legacy_gop_bytes/4;
+        for(uint64_t i=0;i<count;++i)pixels[i]=0xFF00FF00u;
+        printf("bbk paint: filled %llu px at %llx with solid green\n",
+               count,(unsigned long long)native_legacy_gop_virtual);
+    }
     unsigned enabled=0;PE_parse_boot_argn("offline-legacy-unit-scale",&enabled,sizeof(enabled));
     if(!enabled)return true;
     native_legacy_unit_scale_calls=native_legacy_unit_scale_calls+1;native_legacy_unit_scale_status=1;
