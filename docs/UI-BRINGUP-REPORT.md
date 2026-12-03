@@ -639,3 +639,43 @@ frames: 3       （仍无合成）
 
 设备保持稳定可启动（无 panic、SpringBoard/backboardd 运行、framebuffer 已连），
 屏幕停在 Apple 图标；数据侧已排除"缺初始树"这一假设。
+
+---
+
+## 23. 第 272 轮：删掉手造 keybag 文件也无变化
+
+### 实验
+
+Data 卷 `keybags/` 里我们之前放了 4 个"空 plist"假文件
+（`systembag.kb`、`usersession.kb`、`nextsession.kb`、`persona.kb`）。
+本轮全部删除（只留空目录），重建镜像并写入设备。
+
+### 结果（m402）
+
+```
+****** DONE MKB_INIT ****          （keybagd 仍然完成）
+UMD_INIT: LoadAllUserSessions: diskLoadUserSessions failed
+UMD_INIT: Erase Install or normal boot, no USerSessions to Load...
+panic: 0
+frames: 3
+```
+
+与之前**完全一致**——假 keybag 文件不是原因。
+
+### 至此已排除的数据侧假设
+
+| 假设 | 结果 |
+|---|---|
+| Data 卷不在 boot 容器 | 已修正（disk5s2） |
+| 卷名不是 `Data` | 已改名，触发了 `Found DiskNode` |
+| 窗口只读 | 已改可写 |
+| 缺 dslocal 用户记录 | 已补（普通键名 + 标准 dslocal 键名） |
+| 缺首启 `/private/var` 整棵树 | 已从 IPSW 卷本体拷入（235 条目） |
+| 缺 keybag 状态文件 | 已补再删除，无变化 |
+
+### 结论
+
+`usermanagerd` 的 `diskLoadUserSessions` 依赖的是**首启过程中由它自己创建的会话数据库**，
+不是镜像里能预置的东西。要让它走到"创建首个会话"分支，需要更上游的条件
+（例如 `--init` 形式的启动参数，或完整 MKB/keystore 状态），
+这已超出"补数据文件"能解决的范围。
