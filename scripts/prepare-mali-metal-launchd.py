@@ -42,6 +42,10 @@ FORCE_START_JOBS = [
     # is exec'd; start this service before SpringBoard instead of relying on
     # the on-demand path that also failed for the installation daemons.
     '/System/Library/LaunchDaemons/com.apple.cfprefsd.xpc.daemon.system.plist',
+    # usermanagerd resolves its Data disk node through DiskArbitration; the
+    # daemon is in the cache but does not start on its own here, so the
+    # lookup fails with FAILED TO FIND DISKNODE (m380).
+    '/System/Library/LaunchDaemons/com.apple.diskarbitrationd.plist',
 ]
 
 STATS_JOBS=('/System/Library/LaunchDaemons/com.apple.backboardd.plist',
