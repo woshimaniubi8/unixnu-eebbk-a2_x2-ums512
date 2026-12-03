@@ -796,7 +796,11 @@ jobs:
           hdiutil convert 044-76040-038.dmg -format UDRW -o os-writable.dmg
           DEV=$(hdiutil attach -nomount os-writable.dmg | awk '{print $1}' | head -1)
           test -n "$DEV"
-          diskutil apfs addVolume "$DEV" APFS OwnerData -role D | tee volume-uuid.txt
+          # $DEV is the whole image; the APFS container is one of its partitions.
+          CONTAINER=$(diskutil list "$DEV" | awk '/Apple_APFS/ {print $NF; exit}')
+          test -n "$CONTAINER"
+          echo "container: $CONTAINER"
+          diskutil apfs addVolume "$CONTAINER" APFS OwnerData -role D | tee volume-uuid.txt
           hdiutil detach "$DEV"
       - name: Rebuild userdata-root.img
         run: |
