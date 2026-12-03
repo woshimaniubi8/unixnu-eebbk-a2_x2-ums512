@@ -30,16 +30,34 @@ panic: userspace panic: FAILED TO FIND DISKNODE
 **in that same APFS container** (real iOS: `disk5s1` System + `disk5s2` Data).
 Our Data volume is `disk1s1`, a separate container on `super`.
 
-## Next step (single change)
+## Next step (single change, needs macOS)
 
-Add a Data volume to the OS window's APFS container and flash that image:
+Add a Data volume to the OS window's APFS container, rebuild the manifest and
+flash the image.  Exact sequence:
 
 ```bash
-# on macOS, against the OS window image that is written to the userdata partition
-diskutil apfs addVolume <container> APFS OwnerData -role D
-# then write it back
-spd_dump … write_part <userdata-partition> <image> reset
+# 1. Work on a writable copy of the OS window dmg (044-76040-038.dmg).
+hdiutil convert 044-76040-038.dmg -format UDRW -o os-writable.dmg
+DEV=$(hdiutil attach -nomount os-writable.dmg | awk '{print $1}' | head -1)
+
+# 2. Add the Data volume inside the SAME container as the System volume.
+#    (diskutil prints the container reference; use it verbatim.)
+diskutil apfs addVolume "$DEV" APFS OwnerData -role D
+hdiutil detach "$DEV"
+
+# 3. Rebuild userdata-root.img with the modified dmg.  The builder reads the two
+#    dmgs from .cache/firmware/target-volumes (names are fixed in the script),
+#    records their sha256 in the manifest, and marks windows read-only; make the
+#    OS window writable (flags 0) or the Data volume cannot be written at runtime.
+cp os-writable.dmg .cache/firmware/target-volumes/044-76040-038.dmg
+python3 scripts/build-userdata-root-image.py --output userdata-root.img
+
+# 4. Flash: the image is 9,382,658,048 bytes and goes at userdata offset 0.
+spd_dump … write_part userdata userdata-root.img reset
 ```
+
+Note: `CONFIG_XNU_OWNER_DATA_VOLUME_UUID` must equal the new Data volume's UUID
+(the `diskutil apfs addVolume` output prints it).
 
 The kernel side needs no further work: `bbk-a2-owner-data-real-volume.patch`
 already prefers a real APFS volume (by `CONFIG_XNU_OWNER_DATA_VOLUME_UUID`) and
