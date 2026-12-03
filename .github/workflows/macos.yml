@@ -28,6 +28,7 @@ on:
           - mali metal trace
           - mali metal surface access
           - data image
+          - data volume
         default: kernel payload
       runner:
         description: Official GitHub macOS runner pool; all kernels/components explicitly target ARM64 regardless of host CPU
@@ -771,6 +772,54 @@ jobs:
     with:
       signature_only: ${{ inputs.steps == 'mali metal signature' }}
       prepare_deployment: ${{ inputs.steps == 'mali metal deploy' }}
+
+  data_volume:
+    # Rebuild the userdata image with a Data volume inside the OS window's APFS
+    # container.  usermanagerd only accepts a Data volume that shares the boot
+    # device's container, and this platform currently ships it in a separate
+    # container, so it panics with FAILED TO FIND DISKNODE.
+    if: inputs.steps == 'data volume'
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch the IPSW components
+        run: |
+          set -euxo pipefail
+          mkdir -p work
+          curl -L --retry 3 -o work/ipsw.zip "${{ inputs.ipsw_url }}"
+          unzip -o work/ipsw.zip -d work '044-76040-038.dmg' '044-76034-038.dmg'
+          ls -l work
+      - name: Add the Data volume to the OS container
+        run: |
+          set -euxo pipefail
+          cd work
+          hdiutil convert 044-76040-038.dmg -format UDRW -o os-writable.dmg
+          DEV=$(hdiutil attach -nomount os-writable.dmg | awk '{print $1}' | head -1)
+          test -n "$DEV"
+          diskutil apfs addVolume "$DEV" APFS OwnerData -role D | tee volume-uuid.txt
+          hdiutil detach "$DEV"
+      - name: Rebuild userdata-root.img
+        run: |
+          set -euxo pipefail
+          mkdir -p .cache/firmware/target-volumes
+          cp work/os-writable.dmg .cache/firmware/target-volumes/044-76040-038.dmg
+          cp work/044-76034-038.dmg .cache/firmware/target-volumes/
+          python3 scripts/build-userdata-root-image.py --output work/userdata-root.img
+          ls -l work/userdata-root.img
+      - name: Split for upload
+        run: |
+          set -euxo pipefail
+          cd work
+          split -b 1000m userdata-root.img part-
+          shasum -a 256 userdata-root.img | tee SHA256SUMS
+          ls -l
+      - uses: actions/upload-artifact@v4
+        with:
+          name: userdata-image
+          path: |
+            work/part-*
+            work/SHA256SUMS
+            work/volume-uuid.txt
 
   data_image:
     if: inputs.steps == 'data image'
