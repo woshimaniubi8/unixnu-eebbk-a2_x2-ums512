@@ -529,3 +529,33 @@ SpringBoard 已经"活着并初始化"，但没有向 backboardd 提交任何新
 1. 让 SpringBoard 真正创建 UI 场景：它现在可能卡在"等 FrontBoard/场景管理器回复"；
 2. 或检查 backboardd 是否注册了 display（`A2GopDisplay` 与 `IOFramebuffer` 的绑定）；
 3. 需要用户态日志（SpringBoard 的 stderr）来定位它停在哪个初始化步骤。
+
+---
+
+## 20. 第 268-269 轮：SpringBoard/backboardd 都没往显示送内容
+
+### 观测（m396，稳定版）
+
+- 无 panic；`M139` 捕获到 bluetoothd 等进程的 stderr，但 **SpringBoard/backboardd 没有任何 stderr 输出**
+  （iOS 的用户态日志走 os_log，不走 stderr）；
+- `M93 exec-ok: pid=65 name=backboardd` —— 合成器已启动；
+- `M198 display: reject=…` 出现 **0 次** —— 说明 backboardd **根本没有提交 swap 请求**，
+  不是"提交了被拒"，而是"没提交"；
+- 显示帧仅 3 帧（内核自身的 console 路径），之后静止。
+
+### 显示几何
+
+```
+SprdGop: 1200x1920 32bpp at 0x9E000000, stride 4800 bytes
+FrameBufferBase:0x9E000000  FrameBufferSize:0x8CA000  (= 1200*1920*4)
+```
+
+面板/GOP 是 **1200×1920**；内核 console 路径用的源缓冲是 9,338,880 字节
+（= 1920×1216×4），两者几何不一致——但既然没有 swap 请求，这还不是当前瓶颈。
+
+### 结论
+
+SpringBoard 起来了、backboardd 起来了，但**没有任何一方开始合成**：
+SpringBoard 主线程停在 `kevent_id`（runloop 空转），backboardd 也未提交 swap。
+下一步应查 backboardd 是否**匹配到显示设备**（IOFramebuffer/A2GopDisplay 绑定），
+以及 SpringBoard 是否在等待某个场景服务。
