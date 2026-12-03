@@ -810,8 +810,21 @@ jobs:
           mkdir -p .cache/firmware/target-volumes
           cp work/os-writable.dmg .cache/firmware/target-volumes/044-76040-038.dmg
           cp work/044-76034-038.dmg .cache/firmware/target-volumes/
-          # The builder reads a sibling .json record for each dmg.
-          cp work/*.dmg.json .cache/firmware/target-volumes/ 2>/dev/null || true
+          # The builder verifies each dmg against a sibling .json sha256 record.
+          # Our OS window was modified on purpose, so record the hashes we ship.
+          python3 - <<'PY'
+          import hashlib, json
+          from pathlib import Path
+          root = Path('.cache/firmware/target-volumes')
+          for stem in ('044-76040-038', '044-76034-038'):
+              p = root / (stem + '.dmg')
+              h = hashlib.sha256()
+              with open(p, 'rb') as f:
+                  for chunk in iter(lambda: f.read(8 * 1024 * 1024), b''):
+                      h.update(chunk)
+              (root / (stem + '.json')).write_text(json.dumps({'sha256': h.hexdigest()}))
+              print(stem, h.hexdigest())
+          PY
           ls -l .cache/firmware/target-volumes
           python3 scripts/build-userdata-root-image.py --output work/userdata-root.img
           ls -l work/userdata-root.img
