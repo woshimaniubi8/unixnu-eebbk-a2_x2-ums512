@@ -598,3 +598,44 @@ UMD_INIT: Erase Install or normal boot, no USerSessions to Load...
 提供一份真实 `/private/var`（至少 `db/dslocal`、`db/com.apple.xpc.launchd`、
 persona manifest、完整 keybags 初始态），让 `usermanagerd` 能 `diskLoadUserSessions` 成功并
 创建首个会话。
+
+---
+
+## 22. 第 271 轮：把 OS 镜像里真正的首启 `/private/var` 整棵拷进 Data 卷——仍不足以让 usermanagerd 载入会话
+
+### 关键发现：IPSW 的 OS 卷里确实带完整的首启 `/private/var`
+
+挂载方式决定看到什么：
+
+- `diskutil mount readOnly` → 挂到**封存快照**，看不到 `/private/var`；
+- `sudo mount -t apfs -o ro /dev/diskXs1 <mnt>` → 挂**卷本体**，`/private/var` 完整可见
+  （10,995 个条目，232 MB，含 `db/dslocal`、`db/com.apple.xpc.launchd`、`buddy`、
+  `datamigrator`、`keybags`、`mobile` 等）。
+
+其中 `staged_system_apps` 占 455 MB，UniXNU 自己的 fixture 脚本也明确排除它；
+去掉后其余仅约 1 MB，正好放进 Data 卷的 342 MB 余量。
+
+### 实测结果（m400）
+
+把该树（排除 `staged_system_apps`）rsync 进 Data 卷、重建镜像、写入设备后：
+
+```
+UMD_INIT: LOADING USER SESSIONS
+UMD_INIT: LoadAllUserSessions: diskLoadUserSessions failed
+UMD_INIT: Erase Install or normal boot, no USerSessions to Load...
+panic: 0        （补丁继续生效，机器不死）
+frames: 3       （仍无合成）
+```
+
+### 结论
+
+- OS 镜像里的 `/private/var` 是**首启前**的状态，用户会话数据库是**首启时由
+  `usermanagerd` 自己创建**的，并不随镜像提供；
+- 因此即使给它完整的初始树，它仍判定"没有会话"；
+- 真正的缺口在更上游：让 `usermanagerd` 能进入"创建首个会话"的分支
+  （可能需要 MKB/keystore 的完整状态，或某个 erase-install 标记）。
+
+### 现状
+
+设备保持稳定可启动（无 panic、SpringBoard/backboardd 运行、framebuffer 已连），
+屏幕停在 Apple 图标；数据侧已排除"缺初始树"这一假设。
