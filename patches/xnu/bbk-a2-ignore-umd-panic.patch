@@ -1,20 +1,17 @@
 --- a/bsd/kern/kern_shutdown.c
 +++ b/bsd/kern/kern_shutdown.c
-@@ -155,6 +155,17 @@
- panic_kernel(int howto, char *message)
- {
- 	uint64_t opts = DEBUGGER_OPTION_NONE;
-+
-+	/* usermanagerd panics on this board because the Data volume has no
-+	 * first-boot user sessions.  Terminate that process instead of the
-+	 * machine: panic_kernel() never returns, so exit the caller here. */
-+	if (message && strncmp(message, "UserManagement", 14) == 0) {
-+		proc_t bbk_p = current_proc();
-+		printf("bbk: ignoring userspace panic: %s\n", message);
-+		if (bbk_p != NULL) {
-+			exit1(bbk_p, W_EXITCODE(1, 0), EXIT_REASON_EXIT);
-+		}
-+	}
+@@ -180,7 +180,13 @@
+ 	uint64_t startTime;
  
- 	if ((howto & RB_PANIC_ZPRINT) == RB_PANIC_ZPRINT) {
- 		zprint_panic_info();
+ 	if ((howto & (RB_PANIC | RB_QUICK)) == (RB_PANIC | RB_QUICK)) {
+-		panic_kernel(howto, message);
++		/* usermanagerd panics on this board because the Data volume has no
++		 * first-boot user sessions; keep the machine alive instead. */
++		if (message && strncmp(message, "UserManagement", 14) == 0) {
++			printf("bbk: ignoring userspace panic: %s\n", message);
++		} else {
++			panic_kernel(howto, message);
++		}
+ 	}
+ 
+ 	if (!OSCompareAndSwap(0, 1, &system_inshutdown)) {
