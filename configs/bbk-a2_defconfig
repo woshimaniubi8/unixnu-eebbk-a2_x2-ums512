@@ -40,11 +40,9 @@ CONFIG_XNU_NATIVE_SDHCI_BLOCK=y
 # scripts/prepare-preboot-tree.py after the seed is formatted.
 CONFIG_XNU_NATIVE_RAM_BLOCK=y
 CONFIG_XNU_OWNER_DATA_MOUNT=y
-# The Data seed is still mounted from the RamBlock: the real APFS volume on
-# `super` (UUID BEC88D52-384B-4C60-96EF-FEC648F0725F) resolves through IOMedia
-# but its mount() returns ENOENT, and native_owner_data_prepare() does not yet
-# fall back after a failed mount.  Pin the seed UUID until that fallback lands.
-CONFIG_XNU_OWNER_DATA_VOLUME_UUID="BEC88D52-384B-4C60-96EF-FEC648F0725F"
+# The Data volume now lives inside the OS window's own APFS container (role D,
+# built on the local macOS box), which is the form usermanagerd accepts.
+CONFIG_XNU_OWNER_DATA_VOLUME_UUID="491012DB-64E6-4248-8439-54D3B749D5EF"
 
 # Offline-owner dyld shared cache path (milestone 8).
 #
