@@ -52,7 +52,7 @@ STATS_JOBS=('/System/Library/LaunchDaemons/com.apple.backboardd.plist',
 # has it in a separate container.  Keep the daemon out of the boot path so the
 # rest of the system (SpringBoard, backboardd) can run without the panic.
 DISABLE_JOBS = [
-    '/System/Library/LaunchDaemons/com.apple.usermanagerd.plist',
+    '/System/Library/LaunchDaemons/com.apple.mobile.usermanagerd.plist',
 ]
 
 # M342: runningboardd already carries RunAtLoad and KeepAlive, yet launchd
@@ -64,6 +64,8 @@ SPAWN_TYPE_REWRITES={
 
 # M344: xpcproxy maps the daemon but never execs it, and reports no error.
 # Run a tiny signed launcher from the Data seed instead; it execs the daemon.
+ORIGINAL_ARGS={}
+
 PROGRAM_REWRITES={
     # Disabled: pointing the job at the launcher hangs launchd before it
     # reaches the bootstrap lookup that SpringBoard needs (m350).
@@ -71,8 +73,8 @@ PROGRAM_REWRITES={
     # is not in the boot device's APFS container; launchd ignores the plist
     # Disabled flag for system daemons (m376), so point it at /usr/bin/true and
     # let the rest of the boot continue without the daemon.
-    '/System/Library/LaunchDaemons/com.apple.usermanagerd.plist':
-        ('/usr/libexec/usermanagerd', '/usr/bin/true'),
+    '/System/Library/LaunchDaemons/com.apple.mobile.usermanagerd.plist':
+        (['/usr/libexec/usermanagerd', '-t', '15'], '/usr/bin/true'),
 }
 
 def array(text,name):
@@ -120,8 +122,8 @@ def validate(config,require_job):
     for job_path,(original,_replacement) in PROGRAM_REWRITES.items():
         entry = old['LaunchDaemons'].get(job_path)
         if isinstance(entry, dict):
-            entry['Program'] = original
-            entry.pop('ProgramArguments', None)
+            entry['ProgramArguments'] = list(original)
+            entry.pop('Program', None)
     for path in STATS_JOBS:
         target=old['LaunchDaemons'][path]
         env=target.get('EnvironmentVariables',{})
@@ -207,8 +209,9 @@ def prepare(path, remove_job=False):
     for job_path,(_original,replacement) in PROGRAM_REWRITES.items():
         entry = desired['LaunchDaemons'].get(job_path)
         if isinstance(entry, dict):
-            entry['Program'] = replacement
-            entry.pop('ProgramArguments', None)
+            ORIGINAL_ARGS.setdefault(job_path, entry.get('ProgramArguments'))
+            entry['ProgramArguments'] = [replacement]
+            entry.pop('Program', None)
     for target in STATS_JOBS:
         # Viva's own opt-out prevents its optional Manager statistics page
         # from calling umask(0) inside Apple's restricted UI services.
