@@ -491,3 +491,41 @@ bbk exec-image: pid=… name=xpcproxy（服务不断拉起）
 
 屏幕实际画面（是否仍停在 Apple 图标）需要人眼确认；若仍无画面，
 下一步应查 backboardd 的合成输出与 `A2GopDisplay` 的扫描输出寄存器状态。
+
+---
+
+## 19. 第 267 轮：SpringBoard 起来了但"空转"，屏幕仍停在 Apple 图标
+
+### 观测（m393 稳定版）
+
+- 无 panic；`bbk: ignoring userspace panic` 生效一次；
+- SpringBoard（pid 30/31）持续活动：读写
+  `/var/mobile/Library/SpringBoard/applicationstate.plist`、
+  `/var/mobile/Library/FrontBoard/applicationState.db`，并拉起 `assetsd`；
+- `M93 exec-ok: pid=65 name=backboardd` —— 合成器也起来了；
+- 显示帧只到 3–6 帧后不再刷新。
+
+### 关键线程状态（m394 诊断版）
+
+```
+M93 ui-svc: name=SpringBoard pid=31 tid=310 main=1 trap=375 frames=12
+```
+
+`trap=375` = `kevent_id`，即 **SpringBoard 主线程停在 runloop 等待事件**——它在正常运行，只是
+没有新的绘制任务。
+
+### 结论
+
+SpringBoard 已经"活着并初始化"，但没有向 backboardd 提交任何新场景/帧，
+所以面板一直显示 loader 阶段画上去的 Apple 图标。
+
+### 注意
+
+开启 `bbk-ui-diagnostics=1` 的版本（m394）在负载下触发
+`Kernel data abort @ pc 0xfffffff00783f384`（诊断路径自身不稳），已回刷无诊断的稳定版（m395）。
+
+### 下一步候选
+
+1. 让 SpringBoard 真正创建 UI 场景：它现在可能卡在"等 FrontBoard/场景管理器回复"；
+2. 或检查 backboardd 是否注册了 display（`A2GopDisplay` 与 `IOFramebuffer` 的绑定）；
+3. 需要用户态日志（SpringBoard 的 stderr）来定位它停在哪个初始化步骤。
