@@ -559,3 +559,42 @@ SpringBoard 起来了、backboardd 起来了，但**没有任何一方开始合�
 SpringBoard 主线程停在 `kevent_id`（runloop 空转），backboardd 也未提交 swap。
 下一步应查 backboardd 是否**匹配到显示设备**（IOFramebuffer/A2GopDisplay 绑定），
 以及 SpringBoard 是否在等待某个场景服务。
+
+---
+
+## 21. 第 270 轮：backboardd 连上了 framebuffer，但没有会话就不合成
+
+### 驱动侧证据（m396/m398）
+
+```
+bbk display: published original Legacy class bytes=6880 dt=1 mode=1200x1920 framebuffer=9e000000 bytes=9216000
+bbk display: client pid=95  type=0 status=0x0 class=IOMobileFramebufferUserClient
+bbk display: client pid=65  type=0 status=0x0 class=IOMobileFramebufferUserClient   ← backboardd
+bbk display: client pid=106 type=0 status=0x0 class=IOMobileFramebufferUserClient
+```
+
+- 显示设备已发布（1200×1920，ARGB8888，0x9E000000）；
+- **backboardd（pid 65）成功打开 IOMobileFramebufferUserClient**；
+- 但 `M198 display: reject=…` 出现 **0 次**，`M151` 只有 3 帧 —— **没有任何 swap 提交**。
+
+### usermanagerd 仍失败
+
+```
+UMD_INIT: LoadAllUserSessions: diskLoadUserSessions failed
+UMD_INIT: Erase Install or normal boot, no USerSessions to Load...
+```
+
+（`bbk-a2-ignore-umd-panic.patch` 让它不再打死整机，但会话仍未建立。）
+
+补 `usersession.kb` / `nextsession.kb` / `persona.kb` 空状态文件后仍无变化。
+
+### 结论
+
+**没有用户会话 → SpringBoard 无法创建 UI 场景 → backboardd 无内容可合成 → 屏幕停留在 Apple 图标。**
+这不是显示驱动的问题（framebuffer 已发布、backboardd 已连上），而是**用户态首启数据缺失**。
+
+### 唯一可行解法
+
+提供一份真实 `/private/var`（至少 `db/dslocal`、`db/com.apple.xpc.launchd`、
+persona manifest、完整 keybags 初始态），让 `usermanagerd` 能 `diskLoadUserSessions` 成功并
+创建首个会话。
