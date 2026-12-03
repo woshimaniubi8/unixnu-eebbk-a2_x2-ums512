@@ -421,3 +421,32 @@ UniXNU 文档（dodge.md）说他们的 Data seed 保留了 **198 个初始安�
 
 因此需要：**一份真机/完整安装的 `/private/var` 内容**（至少含
 `db/dslocal`、`db/com.apple.xpc.launchd`、persona manifest、keybags 的完整初始态）。
+
+---
+
+## 17. 第 260 轮：OS dmg 里没有 Data 卷，198 条"初始安装条目"只能来自真机
+
+在本机 macOS 上直接检查 `dist/ipsw/044-76040-038.dmg`（4.8 GB，原始 OS 窗口）：
+
+```
+/dev/disk8s1  Apple_APFS
+/dev/disk9    APFS Container
+/dev/disk9s1  APFS Volume (Role: System)  Name: DawnUpdate21H461...OS
+```
+
+**只有 System 一个卷，没有 Data 卷。**
+
+因此 UniXNU 文档里说的"198 个初始安装条目"不可能来自 IPSW，
+只能来自**真机/已激活设备的 `/private/var`**。
+
+### 影响
+
+`usermanagerd` 的 `diskLoadUserSessions` 需要一个已初始化的
+`/private/var`（dslocal 用户库、launchd 会话库、persona manifest、usersession keybag 等）；
+空骨架或手工构造的最小记录都不足以让它进入"创建首个会话"的路径，它会判定为
+erase install 并 panic。
+
+### 结论
+
+**下一步必须拿到一份真实 `/private/var`（或至少其 `db/` 子树）**，
+否则这一步无法在纯合成数据上推进。
