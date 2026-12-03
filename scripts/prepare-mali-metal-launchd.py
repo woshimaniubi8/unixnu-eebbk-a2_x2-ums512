@@ -67,6 +67,12 @@ SPAWN_TYPE_REWRITES={
 PROGRAM_REWRITES={
     # Disabled: pointing the job at the launcher hangs launchd before it
     # reaches the bootstrap lookup that SpringBoard needs (m350).
+    # usermanagerd panics with "FAILED TO FIND DISKNODE" because the Data volume
+    # is not in the boot device's APFS container; launchd ignores the plist
+    # Disabled flag for system daemons (m376), so point it at /usr/bin/true and
+    # let the rest of the boot continue without the daemon.
+    '/System/Library/LaunchDaemons/com.apple.usermanagerd.plist':
+        ('/usr/libexec/usermanagerd', '/usr/bin/true'),
 }
 
 def array(text,name):
