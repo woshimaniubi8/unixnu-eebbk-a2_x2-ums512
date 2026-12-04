@@ -1014,3 +1014,56 @@ usermanagerd：diskLoadUserSessions failed ❌
 ```
 
 即 **UI 渲染链完好，唯一缺的是“用户会话”**。
+
+---
+
+## 31. 第 295 轮：重大更正——`UMD_INIT` 早期启动任务跑在 **launchd（pid 16）** 里，不是 usermanagerd
+
+### 实验链
+
+1. 把 System 卷上的 `com.apple.mobile.usermanagerd.plist` 的 `ProgramArguments` 改成 `["/usr/bin/true"]`；
+2. 重新构建镜像、写入设备、启动。
+
+结果：
+
+```
+UMD_INIT: 32        ← 依旧出现
+panic: 0
+```
+
+3. 检查 payload 里的 launchd 缓存补丁，该 job 的 `ProgramArguments` **也已经是** `["/usr/bin/true"]`：
+
+```
+cache entry: ['/usr/bin/true'] | Program= None
+```
+
+→ 缓存与 plist 都指向 `/usr/bin/true`，但 usermanagerd 的功能照样运行。
+
+### 决定性证据
+
+串口里 `UMD_INIT` 的来源进程：
+
+```
+bbk exec-image: pid=16 … name=launchd
+M139 bt native: pid=16 fd=1 … text=****** IN UMD_INIT ****
+M139 bt native: pid=16 fd=1 … text=UMD_INIT: LoadAllUserSessions: diskLoadUserSessions failed
+```
+
+**pid 16 = launchd**。
+
+### 结论（推翻此前假设）
+
+`UMD_INIT`（"UserManagement early boot task"）是 **launchd 内部实现的早期启动任务**，
+不是 `usermanagerd` 进程。
+
+因此：
+
+- 改 `usermanagerd` 的 plist / 缓存 / `--init` 参数**都不会有任何效果**；
+- 之前所有针对 usermanagerd 的尝试无变化，原因就在这里；
+- 真正要处理的目标是 **launchd**（它在 System 卷上，且该卷可读写）。
+
+### 下一步
+
+1. 对 launchd 的早期启动任务插桩/打补丁（跳过 `diskLoadUserSessions` 失败分支）；
+2. 或让 `/private/var` 上出现它认可的用户会话数据库（格式未知）；
+3. 也可以给 launchd 打二进制补丁，把它在该分支上的 panic/退出改成“继续”。
