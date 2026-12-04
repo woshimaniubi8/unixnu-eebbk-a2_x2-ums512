@@ -714,3 +714,46 @@ frames: 2
 
 Data 卷位置、卷名、窗口只读、diskarbitrationd、dslocal 用户记录、
 首启 `/private/var` 整棵树、keybag 状态文件、`--init` 启动参数。
+
+---
+
+## 25. 第 274-275 轮：决定性实验——内核把整屏填成纯绿，屏幕**仍然显示 Apple 图标**
+
+### 实验
+
+在 `drivers/A2GopDisplay/A2GopLifecycle.cpp` 里加 `bbk-paint` 启动参数：
+拿到 framebuffer 映射后，把 2,304,000 个像素（1200×1920）全部写成 `0xFF00FF00`（纯绿）。
+
+启动日志：
+
+```
+bbk paint: filled 2304000 px at fffffff91d910000 with solid green
+bbk display: published original Legacy class bytes=6880 dt=1 mode=1200x1920 framebuffer=9e000000 bytes=9216000
+```
+
+**用户确认：屏幕仍是 Apple 图标。**
+
+### 结论（关键）
+
+**XNU 对帧缓冲（0x9E000000）的写入根本没有到达面板。**
+
+也就是说：
+
+- 面板上看到的 Apple 图标，是 **loader/EDK2 阶段画上去、之后一直没被替换的静态画面**；
+- `A2GopDisplay` 发布的 1200×1920 framebuffer 与面板实际扫描源**不是同一个**，
+  或面板处于**命令模式**、需要每次刷新显式触发（DSI refresh），而 XNU 侧从未触发；
+- 这解释了为什么 `backboardd` 连上 `IOMobileFramebufferUserClient` 却"没有画面"——
+  即使它提交了帧，也到不了屏幕。
+
+### 这修正了此前的判断
+
+之前把"屏幕不动"归因于"没有用户会话 → 没人合成"，
+现在证据表明：**即使有人合成，当前显示路由也不通**。
+两件事都成立，但显示路由是更底层、必须先解决的那一个。
+
+### 下一步方向
+
+1. 找出面板真正的扫描源地址（读显示控制器寄存器，比对 0x9E000000）；
+2. 若为命令模式，补上每帧的 DSI refresh/te 触发；
+3. SprdGopDxe.c 只有 14 KB、无 MMIO 写——说明 DSI 是 BootROM/SPL 设好的，
+   需要从 SPL/U-Boot 侧或直接读控制器寄存器来还原刷新序列。
