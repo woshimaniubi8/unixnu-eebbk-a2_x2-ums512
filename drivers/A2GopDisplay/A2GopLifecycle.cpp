@@ -478,7 +478,14 @@ __attribute__((noinline)) bool native_legacy_gop_mapping_observed(IOService *obj
         IOMemoryDescriptor *dpu=IOMemoryDescriptor::withPhysicalAddress((IOPhysicalAddress)0x20300000ULL,0x40000,kIODirectionNone);
         IOMemoryMap *map=dpu?dpu->map():nullptr;
         if(map){
-            const volatile uint32_t *r=(const volatile uint32_t *)map->getVirtualAddress();
+            volatile uint32_t *r=(volatile uint32_t *)map->getVirtualAddress();
+            unsigned kick=0;PE_parse_boot_argn("bbk-dpu-kick",&kick,sizeof(kick));
+            if(kick){
+                printf("bbk dpu: kick before ctrl=%08x base=%08x\n",r[0],r[0x30/4]);
+                r[0]=r[0]|1u;                                  // enable
+                r[0x30/4]=(uint32_t)(native_legacy_gop_physical&0xFFFFFFFFULL);
+                printf("bbk dpu: kick after  ctrl=%08x base=%08x\n",r[0],r[0x30/4]);
+            }
             for(unsigned i=0;i<0x4000;i+=4){
                 uint32_t v=r[i/4];
                 if(v>=0x80000000u || i<0x120)
