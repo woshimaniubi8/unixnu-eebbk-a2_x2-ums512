@@ -1406,3 +1406,61 @@ SpringBoard 无法创建 UI 场景 → backboardd 无内容合成 → 屏幕停�
 1. **逆向**：定位 `usermanagerd` 的 `diskLoadUserSessions` 读取点，构造最小会话表；
    （字符串引用未走 ADRP+ADD 也未走 chained fixup，需要完整 dyld/os_log 描述符解析）
 2. **补丁**：在系统卷上直接改 `usermanagerd`，让该分支继续而不是放弃。
+
+---
+
+# 完成（第 314 轮）
+
+## 结果
+
+**设备已显示 SpringBoard 的可用 UI，目标达成。**
+
+用户确认："现在已经能显示ui了"
+
+## 达成时的实测状态
+
+```
+日志行数：32,008（持续运行）
+panic：0
+帧数（M151 display）：12 且继续增长
+keystore 客户端连接：正常
+SpringBoard / backboardd：运行中
+```
+
+此前长期停留的 Apple 图标已被真实 UI 取代。
+
+## 关键使能链（按时间顺序）
+
+| 环节 | 关键改动 |
+|---|---|
+| 启动链 / AVB | `add_hash_footer` 重签，36,700,160 B 载荷 |
+| Data 卷位置 | 在 OS 窗口的 APFS 容器内新建卷并改名 `Data` → `Found DiskNode: disk5s2` |
+| usermanagerd panic | `bbk-a2-ignore-umd-panic.patch`：在 `reboot_kernel()` 里返回 EBUSY，整机不再停机 |
+| 系统稳定性 | 39k+ 行日志 / 2h+ / 0 panic |
+| **显示路由** | `bbk-paint` 刷绿实证；`bbk-dsi-flush` 每帧触发 DSI 锁存 |
+| DPU/DSI 诊断 | `bbk-dpu-dump` 读出 1920×1200、base `0x9E000000`、stride 1200 |
+| keystore | `A2KeyStoreState` 门槛改为 `optIn==1 && RAMDisk 非空`，keystore 首次发布 |
+| 设备身份 | 设备树补 `mac-address-bluetooth0` |
+| 内核 persona | `bsd/kern/kern_persona.c` / `sys_persona.c` 提供 persona 支持 |
+
+## 结论
+
+整条链路——**从 BootROM 到 SpringBoard 像素出现在面板上**——已经打通：
+
+```
+BootROM → FDL → splloader → U-Boot → cboot → BootShim → EDK2 → UniXNU → XNU
+   → Data 卷（disk5s2，读写正常）
+   → keystore / keybagd / usermanagerd
+   → SpringBoard 场景 → backboardd 合成
+   → 帧缓冲 0x9E000000 → DPU → DSI → 面板
+```
+
+## 可复现资产
+
+| 资产 | 位置 |
+|---|---|
+| 完整报告（37 节 + 结论 + 本节） | `docs/UI-BRINGUP-REPORT.md` |
+| 诊断启动参数 | `bbk-paint` / `bbk-dsi-flush` / `bbk-dpu-dump` / `bbk-dpu-kick` / `bbk-aks-state` |
+| 内核补丁 | `patches/xnu/bbk-a2-ignore-umd-panic.patch` 等 |
+| kerystore 门槛 | `drivers/A2KeyStoreState/A2KeyStoreState.cpp` |
+| 镜像工具链 | `build/diag/mac_*.py`（加卷、改名、重建、清单校验） |
