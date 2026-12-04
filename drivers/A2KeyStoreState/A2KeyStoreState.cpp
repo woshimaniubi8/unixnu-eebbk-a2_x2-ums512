@@ -40,6 +40,8 @@ bool ephemeralRamData()
     // This board ships an unencrypted APFS Data seed as the RAM disk; any
     // non-empty RAM disk range is accepted so the profile does not depend on
     // the seed's exact byte size.
+    IOLog("bbk aks: optin=%u flag=%u ramdisk=%llx/%llx\n", optIn, flag,
+          (unsigned long long)range[0], (unsigned long long)range[1]);
     return flag == 1 && range[0] != 0 && range[1] != 0 && range[0] + range[1] > range[0];
 }
 
