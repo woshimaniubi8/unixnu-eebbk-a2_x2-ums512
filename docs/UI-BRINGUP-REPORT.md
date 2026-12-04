@@ -954,3 +954,63 @@ SpringBoard：主线程停在 kevent_id（runloop 空转）              ❌
 - `bbk-dsi-flush=1`：每帧触发 DSI 锁存；
 - `bbk-dpu-dump=1`：dump DPU/DSI 寄存器；
 - System 卷可读写，可直接给用户态打补丁。
+
+---
+
+## 30. 第 291-294 轮：系统长期稳定、SpringBoard 已在初始化主屏，卡点只剩“用户会话”
+
+### 长期稳定性（实测）
+
+```
+日志行数：39,511（连续运行 2 小时以上）
+panic：0
+```
+
+对比早期：4,148 行即 panic 停机。目前系统可长期驻留。
+
+### SpringBoard 的真实进展
+
+```
+M142 bt path: pid=31 … /var/mobile/Library/SpringBoard/IconState.plist
+M142 bt path: pid=31 … /var/mobile/Library/SpringBoard/DesiredIconState.plist
+M142 bt path: pid=31 … /var/mobile/Library/SpringBoard/StatusBarOverrides.archive
+M142 bt path: pid=31 … /private/var/mobile/Library/FrontBoard/applicationState.db
+M142 bt path: pid=31 … /var/mobile/Library/Saved Application State/com.apple.springboard…
+```
+
+它已经读到**图标布局**、**状态栏覆盖**，并写入 **FrontBoard 应用状态库**——
+即“构建桌面”这一步已经在做。
+
+### Data 卷可写（排除只读假设）
+
+```
+M181 mmap: … prot=0x3 path=/private/var/Keychains/keychain-2.db-shm
+M181 mmap: … path=/private/var/mobile/tmp/ls-Mpxj6Xls5SAWwlrZ
+```
+
+`/private/var` 上的数据库可 mmap 写、临时文件可创建 → **挂载是可读写的**。
+
+### framebuffer 客户端调用追踪
+
+在包装的 `externalMethod`（vtable 槽位 168）上加追踪后：
+
+```
+bbk fb: 0        ← 该入口一次都没被调用
+```
+
+说明 `IOMobileFramebufferUserClient` 的真实调用**不经过这个槽位**（Apple 原实现用的是
+另一条分派路径，如 `IOExternalMethodDispatch`/`IOCommandGate`）。
+这解释了为什么 swap 校验计数（M198）恒为 0。
+
+`original-abi.json` 里记录 358 个 vtable 槽位（含 `legacy_vptr`/`base_vptr`/`service_vptr`），
+但方法名未标注，需进一步反查。
+
+### 当前唯一卡点
+
+```
+backboardd：打开 framebuffer ✅，但不发起提交
+SpringBoard：初始化主屏 ✅，但无法创建场景
+usermanagerd：diskLoadUserSessions failed ❌
+```
+
+即 **UI 渲染链完好，唯一缺的是“用户会话”**。
