@@ -80,8 +80,9 @@ if args.root_match_volume_uuid:
            '<key>IOPropertyMatch</key><dict><key>UUID</key><string>' +
            args.root_match_volume_uuid.upper() + '</string></dict></dict>\0')
     chosen.append(prop('root-matching', xml.encode()))
-if args.data_ramdisk or args.packed_data_ramdisk:
-    chosen.append(prop('ephemeral-storage', u32(1)))
+# The offline keystore profile keys off this flag; keep it present so a build
+# that passes a RAM disk later does not silently drop the profile.
+chosen.append(prop('ephemeral-storage', u32(1)))
 memory_map = [node('memory-map', [prop('RAMDisk', bytes(16)), prop('PackedRAMDisk', bytes(16)), prop('TrustCache', bytes(16))])]
 
 arm_io = node('arm-io', [prop('device_type', b'arm-io\0'), prop('#address-cells', u32(2)),

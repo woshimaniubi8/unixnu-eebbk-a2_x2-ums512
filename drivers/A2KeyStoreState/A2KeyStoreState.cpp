@@ -46,7 +46,7 @@ bool ephemeralRamData()
     // the seed's exact byte size.
     IOLog("bbk aks: optin=%u flag=%u raw=%08x ramdisk=%llx/%llx\n", optIn, flag, flagRaw,
           (unsigned long long)range[0], (unsigned long long)range[1]);
-    return flag == 1 && range[0] != 0 && range[1] != 0 && range[0] + range[1] > range[0];
+    return (flag == 1 || flagRaw == 1) && range[0] != 0 && range[1] != 0 && range[0] + range[1] > range[0];
 }
 
 bool readFactoryIdentity()
