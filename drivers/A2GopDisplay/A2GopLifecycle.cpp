@@ -13,6 +13,8 @@
 #include <kern/thread.h>
 #include <sys/proc.h>
 #include <pexpert/pexpert.h>
+#include <vm/vm_kern.h>
+#include <vm/vm_map.h>
 #include <mach/kmod.h>
 #include <machine/machine_routines.h>
 extern "C" kmod_info_t g_kernel_kmod_info;
@@ -475,6 +477,20 @@ __attribute__((noinline)) bool native_legacy_gop_mapping_observed(IOService *obj
     // so a frame buffer the kernel cannot see is not mistaken for a dead panel.
     unsigned dump=0;PE_parse_boot_argn("bbk-dpu-dump",&dump,sizeof(dump));
     if(dump){
+        // Try the kernel's own IO mapping first: an IOMemoryDescriptor built
+        // from a physical address outside RAM can be read-only in practice.
+        {
+            void *io=(void *)ml_io_map(0x20300000ULL,0x4000);
+            if(io){
+                volatile uint32_t *k=(volatile uint32_t *)io;
+                printf("bbk iomap: ctrl=%08x base=%08x\n",k[0],k[0x30/4]);
+                k[0]=k[0]|1u;
+                k[0x40/4]=0x00000035u;   // keep the layer format as the bootloader left it
+                printf("bbk iomap: after write ctrl=%08x layer=%08x\n",k[0],k[0x40/4]);
+            } else {
+                printf("bbk iomap: ml_io_map returned null\n");
+            }
+        }
         // The DSI controller decides whether the panel is driven at all; when
         // the bootloader leaves it idle the DPU can scan a buffer forever and
         // nothing reaches the glass.
