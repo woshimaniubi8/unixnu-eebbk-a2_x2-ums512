@@ -1192,3 +1192,46 @@ backboardd：打开 IOMobileFramebufferUserClient                 ✅
 | panic 降级补丁 | `patches/xnu/bbk-a2-ignore-umd-panic.patch` |
 | 二进制样本 | `build/diag/umd.bin`、`launchd.bin` |
 | 本机 macOS 镜像工具链 | `build/diag/mac_*.py` |
+
+---
+
+## 35. 第 299-306 轮：keystore 门控已追到 ADT 属性，但该属性不在我们改的那条生成路径上
+
+### 驱动门控（`A2KeyStoreState::ephemeralRamData`）
+
+```c
+optIn = 1（boot-arg bbk-aks-state=1）           ✅ 已生效
+flag  = chosen/ephemeral-storage                ❌ 读数恒为 0
+ramdisk = chosen/memory-map/RAMDisk             ✅ 有值
+```
+
+运行期诊断（`bbk aks: optin=… flag=… raw=… ramdisk=…`）实测：
+
+| 版本 | 输出 |
+|---|---|
+| 38 MiB seed | `optin=1 flag=0 raw=00000000 ramdisk=a4596000/2600000` |
+| 32 MiB zeroed seed | `optin=1 flag=0 raw=00000000 ramdisk=a4596000/2000000`（且 **panic**，seed 必须是有效 APFS） |
+
+### 已排除
+
+- 启动参数（`optin=1` 已证明生效）；
+- RAMDisk 是否存在（两次都有值，且 32 MiB 时数值也匹配）；
+- 字节序（`raw` 直接为 0，说明属性缺失，不是解码问题）。
+
+### 结论
+
+`ephemeral-storage` **没有进入内核实际使用的 ADT**：
+
+- `scripts/make-bbk-a2-adt.py` 里已改为无条件写入，但该脚本不是 CI 产出
+  `kernel.macho.adt` 的路径（工作流里用的是内核构建产物）；
+- CI 只在特定 seed 条件下写入该属性，而 APFS 容器最小 34 MiB，
+  **无法同时满足"32 MiB"与"有效 APFS"**，因此该条件在现路径上不可达。
+
+### 因此
+
+要发布 keystore，必须在**内核/UniXNU 的 ADT 生成路径**（而非 payload 脚本）里
+无条件写入 `ephemeral-storage`，或修改驱动放弃该属性、改用其它判据。
+
+### 设备状态
+
+已回刷稳定版本（m423）：6,647 行日志、0 panic、`MKB_INIT` 完成。
