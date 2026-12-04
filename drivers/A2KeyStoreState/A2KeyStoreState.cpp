@@ -37,9 +37,10 @@ bool ephemeralRamData()
     if (ramdisk && ramdisk->getLength() == sizeof(range)) memcpy(range, ramdisk->getBytesNoCopy(), sizeof(range));
     if (memory) memory->release();
     chosen->release();
-    // This board ships a 32 MiB unencrypted APFS Data seed in the owned window.
-    // No persistent or encrypted Data/keybag profile is represented by these answers.
-    return flag == 1 && range[0] != 0 && range[1] == 0x2000000ULL && range[0] + range[1] > range[0];
+    // This board ships an unencrypted APFS Data seed as the RAM disk; any
+    // non-empty RAM disk range is accepted so the profile does not depend on
+    // the seed's exact byte size.
+    return flag == 1 && range[0] != 0 && range[1] != 0 && range[0] + range[1] > range[0];
 }
 
 bool readFactoryIdentity()
