@@ -26,6 +26,9 @@
 	chosen {
 		stdout-path = "/soc/serial@70100000";
 		bootargs = "console=ttyS1,115200n8";
+		/* The offline keystore profile only publishes when the chosen node
+		 * carries this flag and the RAM disk is exactly 32 MiB. */
+		ephemeral-storage = <1>;
 	};
 
 	/*
