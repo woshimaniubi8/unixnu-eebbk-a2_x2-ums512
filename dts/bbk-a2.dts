@@ -29,6 +29,10 @@
 		/* The offline keystore profile only publishes when the chosen node
 		 * carries this flag and the RAM disk is exactly 32 MiB. */
 		ephemeral-storage = <1>;
+		/* The offline keystore derives its device identity from this factory
+		 * MAC; without it the identity query returns nothing and keybag
+		 * crypto fails with -8. */
+		mac-address-bluetooth0 = [11 22 33 44 55 66];
 	};
 
 	/*
