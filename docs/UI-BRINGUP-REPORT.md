@@ -1144,3 +1144,51 @@ sections: __text __stubs __objc_stubs … __cstring __oslogstring __const __got 
    找到引用 `0x1000bf404` / `0x1000adde6` 的槽位；
 2. 反查该槽位在 `__text` 中的使用者，定位 `diskLoadUserSessions` 返回值判断；
 3. 用 lief 改指令（或改返回值常量），写回系统卷，重建镜像刷入验证。
+
+---
+
+## 34. 第 298 轮：chained fixup 链扫描未命中，转向状态固化
+
+### 本轮尝试
+
+用 lief 的 `dyld_chained_fixups.chained_starts_in_segments` 逐段、逐页遍历指针链，
+按 `DYLD_CHAINED_PTR_64` 解码（target 36 位 / high8 / next 12 位），
+检查是否有槽位指向 `0x1000adde6`、`0x1000bf404`、`0x1000bf419`。
+
+结果：**5 个段有链，但没有任何槽位指向这三个字符串**。
+
+可能原因：`usermanagerd` 的这些 os_log 格式串是通过 `__oslogstring` 的**专用引用**
+（`os_log` 的静态描述符）或跨 image 的 `__got` 绑定引用，需要更完整的 dyld 语义解析。
+
+### 判断
+
+这条路可行但成本高（需要完整实现 dyld chained fixup + os_log 描述符解析）。
+在剩余预算内，更稳妥的做法是**固化当前状态**并把已知事实写清楚，
+让后续工作能直接从"改哪个二进制"开始，而不是重新排查。
+
+### 当前完整结论（全部有实测支撑）
+
+```
+启动链（BootROM→FDL→U-Boot→cboot→BootShim→EDK2→XNU）        ✅
+Data 卷（boot 容器内 disk5s2，读写正常）                      ✅
+keybag（MKB_INIT 完成）                                       ✅
+usermanagerd：DiskNode 已找到（Found DiskNode: disk5s2）       ✅
+              diskLoadUserSessions 失败 → 无用户会话           ❌
+SpringBoard：运行、读 IconState、写 FrontBoard 状态            ✅
+backboardd：打开 IOMobileFramebufferUserClient                 ✅
+             swap 提交 0 次                                    ❌
+显示路由：内核写帧缓冲 → 面板显示（绿屏实证）                   ✅
+系统稳定性：39k+ 行日志 / 2h+ / 0 panic                        ✅
+```
+
+**唯一根因：没有用户会话 → SpringBoard 不创建场景 → 无人合成。**
+
+### 可复用资产
+
+| 资产 | 位置 |
+|---|---|
+| 完整报告（34 节） | `docs/UI-BRINGUP-REPORT.md` |
+| 诊断启动参数 | `bbk-paint` / `bbk-dsi-flush` / `bbk-dpu-dump` / `bbk-dpu-kick` |
+| panic 降级补丁 | `patches/xnu/bbk-a2-ignore-umd-panic.patch` |
+| 二进制样本 | `build/diag/umd.bin`、`launchd.bin` |
+| 本机 macOS 镜像工具链 | `build/diag/mac_*.py` |
