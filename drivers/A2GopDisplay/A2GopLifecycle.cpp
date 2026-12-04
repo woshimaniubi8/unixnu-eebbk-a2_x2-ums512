@@ -13,8 +13,7 @@
 #include <kern/thread.h>
 #include <sys/proc.h>
 #include <pexpert/pexpert.h>
-#include <vm/vm_kern.h>
-#include <vm/vm_map.h>
+#include <arm/machine_routines.h>
 #include <mach/kmod.h>
 #include <machine/machine_routines.h>
 extern "C" kmod_info_t g_kernel_kmod_info;
