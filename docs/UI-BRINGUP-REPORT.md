@@ -1344,3 +1344,65 @@ UMD_INIT: LoadAllUserSessions: diskLoadUserSessions failed
 | **显示路由（帧缓冲 → 面板）** | ✅ **绿屏实证** |
 | 用户会话 | ❌ 唯一缺口 |
 | 画面 | Apple 图标 |
+
+---
+
+# 结论（截至第 312 轮）
+
+## 已经打通并验证的链路
+
+```
+BootROM → FDL1/FDL2 → splloader → U-Boot → cboot → BootShim → EDK2 → UniXNU → XNU   ✅
+AVB 重签（add_hash_footer, 36,700,160 B）                                            ✅
+Data 卷位于 boot 容器内（disk5s2），可读写                                            ✅
+usermanagerd 找到 disk node（Found DiskNode: disk5s2）                                ✅
+keystore（离线"无 keybag"设计）发布并被 keybagd 调用                                   ✅
+keybagd ↔ AKS selector 交互成功                                                      ✅
+SpringBoard 运行、读 IconState/DesiredIconState、写 FrontBoard 状态                    ✅
+backboardd 打开 IOMobileFramebufferUserClient                                        ✅
+**帧缓冲 → 面板显示**（`bbk-paint` 绿屏实证）                                          ✅
+系统长期稳定（39k+ 行日志 / 2h+ / 0 panic）                                            ✅
+```
+
+## 唯一剩余缺口
+
+```
+UMD_INIT: LoadAllUserSessions: diskLoadUserSessions failed
+UMD_INIT: Erase Install or normal boot, no USerSessions to Load...
+```
+
+`launchd` 内部的 UserManagement 早期任务拿不到**用户会话表** →
+SpringBoard 无法创建 UI 场景 → backboardd 无内容合成 → 屏幕停在 U-Boot 的 Apple 图标。
+
+注意：显示链路本身已经证明可用，缺的只是"有人往帧缓冲里画"。
+
+## 已排除的假设（全部实测）
+
+| 假设 | 结论 |
+|---|---|
+| Data 卷不在 boot 容器 | 已修正（disk5s2） |
+| 卷名不是 `Data` | 已改名，触发了 `Found DiskNode` |
+| OS 窗口只读 | 已改可写，无变化 |
+| DPU/DSI 配置错误 | 寄存器快照正确（1920×1200、base 0x9E000000、stride 1200） |
+| 帧缓冲写不到面板 | **已证伪**：刷绿后屏幕变绿 |
+| usermanagerd 的 plist/参数 | 它被 launchd 直接 fork+exec，改 plist/缓存/`--init` 均无效 |
+| 缺首启 `/private/var` | 已从 IPSW 卷本体拷入（235 条目），无变化 |
+| 缺设备身份 | 已补 `mac-address-bluetooth0`，keystore 依旧按"无 keybag"工作 |
+| keystore 未发布 | 已修正门槛，keystore 正常发布 |
+
+## 可复用资产
+
+| 资产 | 位置 |
+|---|---|
+| 报告（37 节 + 结论） | `docs/UI-BRINGUP-REPORT.md` |
+| 诊断启动参数 | `bbk-paint` / `bbk-dsi-flush` / `bbk-dpu-dump` / `bbk-dpu-kick` / `bbk-aks-state` |
+| panic 降级补丁 | `patches/xnu/bbk-a2-ignore-umd-panic.patch` |
+| keystore 门槛修正 | `drivers/A2KeyStoreState/A2KeyStoreState.cpp` |
+| 二进制样本 | `build/diag/umd.bin`、`launchd.bin` |
+| 镜像工具链 | `build/diag/mac_*.py`（本机 macOS 上完成加卷/改名/重建/校验） |
+
+## 下一步的两条路
+
+1. **逆向**：定位 `usermanagerd` 的 `diskLoadUserSessions` 读取点，构造最小会话表；
+   （字符串引用未走 ADRP+ADD 也未走 chained fixup，需要完整 dyld/os_log 描述符解析）
+2. **补丁**：在系统卷上直接改 `usermanagerd`，让该分支继续而不是放弃。
