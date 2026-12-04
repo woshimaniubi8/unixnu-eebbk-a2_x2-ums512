@@ -404,6 +404,11 @@ static IOReturn wrappedExternal(IOUserClient *client,uint32_t selector,IOExterna
         }
         ++stat->calls;if(status)++stat->fails;
         if(selector<kSelectors){++stat->selector_calls[selector];if(status)++stat->selector_fails[selector];stat->selector_status[selector]=(uint32_t)status;}
+        // Reveal what a display client actually asks for: a compositor that
+        // never swaps usually failed an earlier selector.
+        if(stat->calls<=48 || status)
+            printf("bbk fb: pid=%d sel=%u status=0x%x calls=%u fails=%u\n",
+                   stat->pid,selector,(unsigned)status,stat->calls,stat->fails);
     }
     return status;
 }
