@@ -1293,3 +1293,54 @@ keybag 加解密，于是 keybagd 拿不到可用 keybag（`-8`），
 ### 设备状态
 
 m425：7,549 行日志、0 panic、keystore 正常发布、显示路由可用。
+
+---
+
+## 37. 第 309-311 轮：keystore 已是"无 keybag"设计，sessions 仍为空
+
+### AKS 桩的设计（来自 `NativeKeyStoreEvents.cpp` 头注释）
+
+> libaks/MobileKeyBag truthfully for this environment: **no keybag, no passcode, nothing locked**.
+> Key wrapping is software, keyed from the platform identity…
+> **Keybag, passcode and reference-key operations stay unsupported.**
+
+即本项目的有意设计就是"没有 keybag"：
+
+| selector | 行为 |
+|---|---|
+| 0,4,5,9,12,13,26,27,55,101,102 | 成功、无输出（握手/记账） |
+| 14 `aks_get_system` | 返回句柄 0（注释写明"keybagd 因此不需要 systembag.kb"） |
+| 7 `aks_get_lock_state` | bit2 = 开机后已解锁 |
+| 10/11 `wrap/unwrap_key` | 软件实现（按平台身份派生） |
+| 23 `get_bag_uuid` | 由身份派生 16 字节 |
+
+### 本轮实测
+
+```
+bbk aks: user client opened …（16 次）
+MKB_INIT: Could not open /private/var/keybags/systembag.kb: No such file or directory
+Crypto -8（4 次）
+UMD_INIT: LoadAllUserSessions: diskLoadUserSessions failed
+```
+
+补了设备身份（`mac-address-bluetooth0`）之后，keystore 与 keybagd 的交互依旧正常，
+但 `systembag.kb` 不会被创建——这与"无 keybag"的设计一致。
+
+### 结论
+
+**keystore 不是缺口**：它按设计工作（无 keybag），并且已经能让 keybagd/keychain 工作。
+真正剩下的是 `usermanagerd` 的 `diskLoadUserSessions`——它要读的会话表在我们这份
+`/private/var` 里不存在，而这份表本应在"首次开机"时由系统自己建立。
+
+### 当前完整状态
+
+| 环节 | 状态 |
+|---|---|
+| 启动链 / AVB / Data 卷 / disk node | ✅ |
+| keystore（无 keybag 设计） | ✅ |
+| keybagd ↔ AKS | ✅ |
+| SpringBoard 运行、读 IconState、写 FrontBoard 状态 | ✅ |
+| backboardd 打开 framebuffer | ✅ |
+| **显示路由（帧缓冲 → 面板）** | ✅ **绿屏实证** |
+| 用户会话 | ❌ 唯一缺口 |
+| 画面 | Apple 图标 |
