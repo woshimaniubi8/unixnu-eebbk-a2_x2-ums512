@@ -471,6 +471,25 @@ __attribute__((noinline)) bool native_legacy_gop_mapping_observed(IOService *obj
                count,(unsigned long long)native_legacy_gop_virtual);
     }
     unsigned enabled=0;PE_parse_boot_argn("offline-legacy-unit-scale",&enabled,sizeof(enabled));
+    // Bring-up aid: report which address the vendor DPU is actually scanning,
+    // so a frame buffer the kernel cannot see is not mistaken for a dead panel.
+    unsigned dump=0;PE_parse_boot_argn("bbk-dpu-dump",&dump,sizeof(dump));
+    if(dump){
+        IOMemoryDescriptor *dpu=IOMemoryDescriptor::withPhysicalAddress((IOPhysicalAddress)0x20300000ULL,0x40000,kIODirectionNone);
+        IOMemoryMap *map=dpu?dpu->map():nullptr;
+        if(map){
+            const volatile uint32_t *r=(const volatile uint32_t *)map->getVirtualAddress();
+            for(unsigned i=0;i<0x4000;i+=4){
+                uint32_t v=r[i/4];
+                if(v>=0x80000000u && v<0x100000000ULL)
+                    printf("bbk dpu: +%05x = %08x\n",i,v);
+            }
+            map->release();
+        } else {
+            printf("bbk dpu: cannot map 0x20300000\n");
+        }
+        if(dpu)dpu->release();
+    }
     if(!enabled)return true;
     native_legacy_unit_scale_calls=native_legacy_unit_scale_calls+1;native_legacy_unit_scale_status=1;
     unsigned phase=0;PE_parse_boot_argn("offline-legacy-phase",&phase,sizeof(phase));
