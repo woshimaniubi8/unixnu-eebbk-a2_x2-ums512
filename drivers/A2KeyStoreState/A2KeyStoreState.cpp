@@ -46,7 +46,10 @@ bool ephemeralRamData()
     // the seed's exact byte size.
     IOLog("bbk aks: optin=%u flag=%u raw=%08x ramdisk=%llx/%llx\n", optIn, flag, flagRaw,
           (unsigned long long)range[0], (unsigned long long)range[1]);
-    return (flag == 1 || flagRaw == 1) && range[0] != 0 && range[1] != 0 && range[0] + range[1] > range[0];
+    // The chosen-node flag is not produced by every ADT build, so the explicit
+    // boot-arg opt-in plus a live RAM disk is what selects this profile.
+    (void)flag; (void)flagRaw;
+    return optIn == 1 && range[0] != 0 && range[1] != 0 && range[0] + range[1] > range[0];
 }
 
 bool readFactoryIdentity()
