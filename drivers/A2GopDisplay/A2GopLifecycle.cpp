@@ -481,7 +481,7 @@ __attribute__((noinline)) bool native_legacy_gop_mapping_observed(IOService *obj
             const volatile uint32_t *r=(const volatile uint32_t *)map->getVirtualAddress();
             for(unsigned i=0;i<0x4000;i+=4){
                 uint32_t v=r[i/4];
-                if(v>=0x80000000u && v<0x100000000ULL)
+                if(v>=0x80000000u)
                     printf("bbk dpu: +%05x = %08x\n",i,v);
             }
             map->release();
