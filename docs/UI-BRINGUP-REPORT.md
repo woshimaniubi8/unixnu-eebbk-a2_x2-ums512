@@ -1109,3 +1109,38 @@ ADRP+ADD 直接引用的扫描暂未命中（这些字符串可能通过 `__cons
 1. 解析 `__const`/`__data` 里的指针表，反查引用；
 2. 找到 `diskLoadUserSessions` 的返回值分支，把"失败即放弃"改成"继续并创建默认会话"；
 3. 用 lief 写回、覆盖 System 卷上的 `/usr/libexec/usermanagerd`，重建镜像刷入验证。
+
+---
+
+## 33. 第 297 轮：`usermanagerd` 使用 dyld chained fixups，直接引用扫描需按 fixup 解析
+
+### 分析结果
+
+```
+has chained fixups: True
+sections: __text __stubs __objc_stubs … __cstring __oslogstring __const __got __objc_selrefs …
+```
+
+该二进制使用 **dyld chained fixups**（现代 Mach-O 的弱绑定指针格式），因此：
+
+- 在文件里搜 64 位指针（`0x1000adde6`）→ **0 命中**；
+- 直接扫 ADRP+ADD 到该地址 → **0 命中**。
+
+字符串是通过 **chained fixup 指针**间接引用的，必须先按 `dyld_chained_fixups` 格式解码指针表，
+才能拿到真正的引用点。
+
+### 已确认的事实（仍然有效）
+
+| 结论 | 证据 |
+|---|---|
+| `UMD_INIT` / `diskLoadUserSessions` 字符串只在 `usermanagerd` 里 | 全卷 grep |
+| 它由 launchd 直接 fork+exec，绕过 LaunchDaemon job | 改 plist / 改缓存 / 加 `--init` 均无效 |
+| 显示路由已打通 | 绿屏实证 |
+| 系统可长期稳定运行 | 39k 行 / 2h+ / 0 panic |
+
+### 下一步（技术路线已明确）
+
+1. 用 lief 解析 `dyld_chained_fixups`，还原 `__data`/`__const` 中的指针链，
+   找到引用 `0x1000bf404` / `0x1000adde6` 的槽位；
+2. 反查该槽位在 `__text` 中的使用者，定位 `diskLoadUserSessions` 返回值判断；
+3. 用 lief 改指令（或改返回值常量），写回系统卷，重建镜像刷入验证。
