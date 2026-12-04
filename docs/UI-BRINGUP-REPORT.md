@@ -1067,3 +1067,45 @@ M139 bt native: pid=16 fd=1 … text=UMD_INIT: LoadAllUserSessions: diskLoadUser
 1. 对 launchd 的早期启动任务插桩/打补丁（跳过 `diskLoadUserSessions` 失败分支）；
 2. 或让 `/private/var` 上出现它认可的用户会话数据库（格式未知）；
 3. 也可以给 launchd 打二进制补丁，把它在该分支上的 panic/退出改成“继续”。
+
+---
+
+## 32. 第 296 轮：确认字符串归属 usermanagerd，本机已具备反汇编能力
+
+### 归属确认
+
+在 System 卷上全量搜索：
+
+```
+grep -rl "diskLoadUserSessions failed" /usr/lib /usr/sbin /usr/libexec
+→ /usr/libexec/usermanagerd
+grep -rl "UMD_INIT" ...
+→ /usr/libexec/usermanagerd
+```
+
+字符串**确实在 `usermanagerd` 里**。日志里显示 pid=16 且 `name=launchd`，
+是因为 launchd 直接 fork+exec 了它，`bbk exec-image` 采样时机早于进程名更新。
+
+因此：**它是被 launchd 直接派生执行的**，绕过了 LaunchDaemon 的 job 定义
+（这也解释了为什么改 plist / 改 launchd 缓存都没有任何效果）。
+
+### 已具备的工具链
+
+- 已从系统卷取出 `usermanagerd`（955,408 B）与 `/sbin/launchd`（561,856 B）；
+- 本机 Python 具备 **capstone 5.0.6 + lief**，可直接反汇编/改二进制。
+
+### 已定位的字符串 VA
+
+| 字符串 | 段 | VA |
+|---|---|---|
+| `LoadAllUserSessions` | `__oslogstring` | `0x1000bf404` |
+| `diskLoadUserSessions failed` | `__oslogstring` | `0x1000bf419` |
+| `Erase Install or normal boot` | `__cstring` | `0x1000adde6` |
+
+### 当前进展与下一步
+
+ADRP+ADD 直接引用的扫描暂未命中（这些字符串可能通过 `__const` 表间接引用），
+下一步需要：
+1. 解析 `__const`/`__data` 里的指针表，反查引用；
+2. 找到 `diskLoadUserSessions` 的返回值分支，把"失败即放弃"改成"继续并创建默认会话"；
+3. 用 lief 写回、覆盖 System 卷上的 `/usr/libexec/usermanagerd`，重建镜像刷入验证。
