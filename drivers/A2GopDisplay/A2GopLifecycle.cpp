@@ -13,7 +13,8 @@
 #include <kern/thread.h>
 #include <sys/proc.h>
 #include <pexpert/pexpert.h>
-#include <arm/machine_routines.h>
+// The kernel's own IO mapping is not exported to kexts through a public header.
+extern "C" vm_offset_t ml_io_map(vm_offset_t phys_addr, vm_size_t size);
 #include <mach/kmod.h>
 #include <machine/machine_routines.h>
 extern "C" kmod_info_t g_kernel_kmod_info;
