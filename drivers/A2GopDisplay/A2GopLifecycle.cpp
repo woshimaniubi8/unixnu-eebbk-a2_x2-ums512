@@ -475,13 +475,16 @@ __attribute__((noinline)) bool native_legacy_gop_mapping_observed(IOService *obj
     // so a frame buffer the kernel cannot see is not mistaken for a dead panel.
     unsigned dump=0;PE_parse_boot_argn("bbk-dpu-dump",&dump,sizeof(dump));
     if(dump){
-        IOMemoryDescriptor *dpu=IOMemoryDescriptor::withPhysicalAddress((IOPhysicalAddress)0x20300000ULL,0x40000,kIODirectionNone);
+        IOMemoryDescriptor *dpu=IOMemoryDescriptor::withPhysicalAddress((IOPhysicalAddress)0x20300000ULL,0x40000,kIODirectionOut);
         IOMemoryMap *map=dpu?dpu->map():nullptr;
         if(map){
             volatile uint32_t *r=(volatile uint32_t *)map->getVirtualAddress();
             unsigned kick=0;PE_parse_boot_argn("bbk-dpu-kick",&kick,sizeof(kick));
             if(kick){
                 printf("bbk dpu: kick before ctrl=%08x base=%08x\n",r[0],r[0x30/4]);
+                // Scratch probe: prove this mapping accepts writes at all.
+                r[0x4000/4]=0xdeadbeefu;
+                printf("bbk dpu: probe wrote deadbeef read %08x\n",r[0x4000/4]);
                 r[0]=r[0]|1u;                                  // enable
                 r[0x30/4]=(uint32_t)(native_legacy_gop_physical&0xFFFFFFFFULL);
                 printf("bbk dpu: kick after  ctrl=%08x base=%08x\n",r[0],r[0x30/4]);
