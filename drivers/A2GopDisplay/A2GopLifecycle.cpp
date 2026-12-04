@@ -475,6 +475,21 @@ __attribute__((noinline)) bool native_legacy_gop_mapping_observed(IOService *obj
     // so a frame buffer the kernel cannot see is not mistaken for a dead panel.
     unsigned dump=0;PE_parse_boot_argn("bbk-dpu-dump",&dump,sizeof(dump));
     if(dump){
+        // The DSI controller decides whether the panel is driven at all; when
+        // the bootloader leaves it idle the DPU can scan a buffer forever and
+        // nothing reaches the glass.
+        IOMemoryDescriptor *dsi=IOMemoryDescriptor::withPhysicalAddress((IOPhysicalAddress)0x20400000ULL,0x10000,kIODirectionOut);
+        IOMemoryMap *dma=dsi?dsi->map():nullptr;
+        if(dma){
+            volatile uint32_t *d=(volatile uint32_t *)dma->getVirtualAddress();
+            for(unsigned i=0;i<0x100;i+=4)printf("bbk dsi: +%05x = %08x\n",i,d[i/4]);
+            d[0x100/4]=0xdeadbeefu;
+            printf("bbk dsi: probe wrote deadbeef read %08x\n",d[0x100/4]);
+            dma->release();
+        } else {
+            printf("bbk dsi: cannot map 0x20400000\n");
+        }
+        if(dsi)dsi->release();
         IOMemoryDescriptor *dpu=IOMemoryDescriptor::withPhysicalAddress((IOPhysicalAddress)0x20300000ULL,0x40000,kIODirectionOut);
         IOMemoryMap *map=dpu?dpu->map():nullptr;
         if(map){
