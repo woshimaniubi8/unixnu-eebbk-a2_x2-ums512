@@ -29,8 +29,12 @@ bool ephemeralRamData()
     IORegistryEntry *chosen = IORegistryEntry::fromPath("/chosen", gIODTPlane);
     if (!chosen) return false;
     auto *ephemeral = OSDynamicCast(OSData, chosen->getProperty("ephemeral-storage"));
-    uint32_t flag = 0;
-    if (ephemeral && ephemeral->getLength() == sizeof(flag)) memcpy(&flag, ephemeral->getBytesNoCopy(), sizeof(flag));
+    uint32_t flag = 0, flagRaw = 0;
+    if (ephemeral && ephemeral->getLength() == sizeof(flagRaw)) {
+        memcpy(&flagRaw, ephemeral->getBytesNoCopy(), sizeof(flagRaw));
+        // Device-tree cells are big endian: <1> arrives as 0x01000000 here.
+        flag = __builtin_bswap32(flagRaw);
+    }
     IORegistryEntry *memory = chosen->childFromPath("memory-map", gIODTPlane);
     auto *ramdisk = memory ? OSDynamicCast(OSData, memory->getProperty("RAMDisk")) : nullptr;
     uint64_t range[2] = {};
@@ -40,7 +44,7 @@ bool ephemeralRamData()
     // This board ships an unencrypted APFS Data seed as the RAM disk; any
     // non-empty RAM disk range is accepted so the profile does not depend on
     // the seed's exact byte size.
-    IOLog("bbk aks: optin=%u flag=%u ramdisk=%llx/%llx\n", optIn, flag,
+    IOLog("bbk aks: optin=%u flag=%u raw=%08x ramdisk=%llx/%llx\n", optIn, flag, flagRaw,
           (unsigned long long)range[0], (unsigned long long)range[1]);
     return flag == 1 && range[0] != 0 && range[1] != 0 && range[0] + range[1] > range[0];
 }
@@ -168,3 +172,4 @@ public:
     }
 };
 OSDefineMetaClassAndStructors(NativeA2KeyStoreState, IOService)
+
