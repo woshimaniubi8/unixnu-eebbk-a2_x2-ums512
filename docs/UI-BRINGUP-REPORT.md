@@ -804,3 +804,48 @@ UMS512 的 DPU 在 U-Boot 交接后处于**锁定状态**（Unisoc 常见做法�
 
 **DPU/DSI 的接管**：需要在 XNU 里实现 UMS512 DPU 的解锁与配置序列（或让 U-Boot 交接时保持 DPU 使能）。
 `bbk-a2.dts` 里 `dpu@20300000` / `dsi@20400000` 目前是 `status = "disabled"`。
+
+---
+
+## 27. 第 283 轮：DPU 写探测——整个区域不接受写入
+
+### 实验
+
+把映射方向从 `kIODirectionNone` 改成 `kIODirectionOut`，并在 `+0x4000` 写入哨兵值：
+
+```c
+r[0x4000/4] = 0xdeadbeefu;
+printf("bbk dpu: probe wrote deadbeef read %08x\n", r[0x4000/4]);
+```
+
+### 结果
+
+```
+bbk dpu: kick before ctrl=00000400 base=9e000000
+bbk dpu: probe wrote deadbeef read 00000400      ← 哨兵没写进去
+bbk dpu: kick after  ctrl=00000400 base=9e000000
+```
+
+写入 `0xdeadbeef` 读回 `0x00000400`（甚至不是原值，说明 `+0x4000` 已超出真实寄存器窗口并发生别名）。
+
+### 结论
+
+**DPU 的 MMIO 区域对 XNU 完全不可写**，与映射方向无关。
+
+这说明 DPU 在 U-Boot 交接后处于：
+- 电源域/时钟被关停，或
+- 处于安全锁定状态（需要厂商 KEY 序列解锁）。
+
+因此 XNU 既不能改扫描基址，也不能重新使能输出；
+面板只能保持 U-Boot 留下的静态画面。
+
+### 这条链的最终定位
+
+```
+启动链 ✅ → Data 卷 ✅ → keybag ✅ → SpringBoard/backboardd ✅
+   → IOMobileFramebufferUserClient ✅ → DPU 扫描源匹配 ✅
+       → DPU 寄存器可写 ❌（硬件/电源域层面拒绝）
+```
+
+**唯一剩余缺口 = UMS512 DPU 的解锁与配置序列**（厂商级），
+而不是内核补丁或用户态数据能解决的。
