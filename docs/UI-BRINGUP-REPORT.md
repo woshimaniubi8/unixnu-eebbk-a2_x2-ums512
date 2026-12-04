@@ -1235,3 +1235,61 @@ ramdisk = chosen/memory-map/RAMDisk             ✅ 有值
 ### 设备状态
 
 已回刷稳定版本（m423）：6,647 行日志、0 panic、`MKB_INIT` 完成。
+
+---
+
+## 36. 第 307-308 轮：**keystore 首次发布成功**，但 keybag 加密未实现（-8）
+
+### 改动
+
+`A2KeyStoreState::ephemeralRamData()` 不再依赖 ADT 里写不进去的
+`ephemeral-storage`，改为只要求：
+
+```c
+return optIn == 1 && range[0] != 0 && range[1] != 0;
+```
+
+（`optIn` 来自 `bbk-aks-state=1`，`range` 来自 `/chosen/memory-map/RAMDisk`）
+
+### 实测（m424，首次出现）
+
+```
+bbk aks: optin=1 flag=0 raw=00000000 ramdisk=a4596000/2600000
+bbk aks: user client opened count=1
+bbk aks: call selector=0  result=0x0 calls=1
+bbk aks: call selector=14 result=0x0 calls=2
+bbk aks: user client opened count=2
+```
+
+**keystore 已发布并可被客户端调用**（重启后累计 16 次 client open）。
+
+### 但 keybag 仍失败
+
+```
+MKB_INIT: Unable to load keybag with Crypto: -8
+MKB_INIT: failed to open ondisk keybag, failing UpdateKeyBag
+M144 aks: pid=50 name=keybagd selector=0 result=0x0 count=2
+```
+
+`A2KeyStoreState` 目前是**状态桩**：selector 调用返回成功，但没有实现真正的
+keybag 加解密，于是 keybagd 拿不到可用 keybag（`-8`），
+`usermanagerd` 依旧 `diskLoadUserSessions failed`。
+
+### 进展对比
+
+| 环节 | 第 299 轮 | 第 308 轮 |
+|---|---|---|
+| keystore 发布 | ❌ `not published` | ✅ **已发布、可调用** |
+| keybagd 与 AKS 交互 | 无 | ✅ selector 调用成功 |
+| on-disk keybag | 无 | ❌ `Crypto: -8` |
+| 用户会话 | ❌ | ❌ |
+| 画面 | Apple 图标 | Apple 图标（路由已验证可用） |
+
+### 下一步
+
+要实现真正的 keybag，需要在 `A2KeyStoreState` 里补上 keystore 的加解密语义
+（或让它与 `libaks` 的期望一致），这已超出"状态桩"的范围，是一项独立的实现工作。
+
+### 设备状态
+
+m425：7,549 行日志、0 panic、keystore 正常发布、显示路由可用。
