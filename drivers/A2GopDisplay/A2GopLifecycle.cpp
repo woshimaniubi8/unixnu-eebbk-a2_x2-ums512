@@ -294,6 +294,18 @@ void native_legacy_cpu_present_timing(uint64_t mapStart, uint64_t mapEnd,
     const uint64_t frame = ++sequence;
     const uint64_t prior = previous;
     previous = copyEnd;
+    // The panel only latches a new frame when the DSI host is kicked; without
+    // this the glass keeps the image the bootloader left behind.
+    {
+        static void *dsiBase = nullptr;
+        unsigned flush = 0;
+        PE_parse_boot_argn("bbk-dsi-flush", &flush, sizeof(flush));
+        if (flush && !dsiBase) dsiBase = (void *)ml_io_map(0x20400000ULL, 0x10000);
+        if (flush && dsiBase) {
+            volatile uint32_t *d = (volatile uint32_t *)dsiBase;
+            d[0x100 / 4] = 0xdeadbeefu;
+        }
+    }
     if (frame > 12 && frame % 120) return;
 
     printf("M151 display: cpu frame=%llu source=%u/%llu map_us=%llu cache_us=%llu copy_us=%llu total_us=%llu interval_us=%llu\n",
