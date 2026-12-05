@@ -1464,3 +1464,56 @@ BootROM → FDL → splloader → U-Boot → cboot → BootShim → EDK2 → Uni
 | 内核补丁 | `patches/xnu/bbk-a2-ignore-umd-panic.patch` 等 |
 | kerystore 门槛 | `drivers/A2KeyStoreState/A2KeyStoreState.cpp` |
 | 镜像工具链 | `build/diag/mac_*.py`（加卷、改名、重建、清单校验） |
+
+---
+
+# 性能排查阶段总结（第 1–21 轮）
+
+## 结论
+
+| 项 | 结论 | 依据 |
+|---|---|---|
+| GPU 默认时钟 | **26 MHz**（最低档），是动画卡顿的直接原因 | `SprdMaliService.cpp` 默认 `coreMHz=26`；档位表 26 / 384 / 768 |
+| GPU 384 MHz | ✅ 可用（0 panic，正常启动） | `M165 mali: factory clock core=384 …` |
+| GPU 768 MHz | ⚠️ 能生效但启动停滞在 Apple 图标 | 实测 |
+| eMMC 总线宽度 | 默认 **1-bit**；4-bit 切换会崩，**8-bit 可用且无错误** | `bus width set to 8-bit`，`CMD18 失败: 0` |
+| 启动慢的主因 | **读命令数量**，不是带宽 | 256 KB 读 38 MB/s；启动期 12,288+ 次读，单次排队可达 201 ms |
+| 大块读可靠性 | ✅ 512 块大读与 8 块小读 **逐字节一致**（diff=0） | `bbk emmc probe: big-vs-small diff=0` |
+| 读缓存方案 | ❌ 四次实现均导致 `Failed to mount root device`，已停用 | 见下方故障记录 |
+
+## 关键实测数据
+
+```
+bbk emmc: read n=1 blocks=512 bytes=262144 ns=6803961  → 38 MB/s   大读很快
+bbk emmc: read n=3 blocks=8   bytes=4096   ns=282769   → 14 MB/s   但 99% 是 4 KB
+NativeSdhciBlock: cmd18 lock acquired ns=201337692                 单次锁等待 201 ms
+```
+
+## 四次缓存失败记录（均为 `Failed to mount root device`）
+
+| 版本 | 改动 | 结果 |
+|---|---|---|
+| 1 | 数据写入局部 `static` 缓冲 | ❌ 调用方读 DMA 缓冲，拿到旧数据 |
+| 2 | 改为写入 `sectorData()` | ❌ 仍挂载失败 |
+| 3 | 加 `const_cast`，与探测共存 | ❌ 改为 panic：内核栈溢出（探测数组 8 KB） |
+| 4 | 移除探测、加设备实例归属校验、写 `sectorData()` | ❌ 仍 `Failed to mount root device` |
+
+判定：**缓存在当前驱动状态下不可行**，可能与 `dataCommand` 的内部状态（ADMA 计划/扇区计数）有关，
+需要更深入的单步调试才能定位。该功能保持 opt-in 且默认关闭。
+
+## 其余已排除的假设
+
+| 假设 | 结果 |
+|---|---|
+| 完成判定"任一完成位" | ❌ panic（数据阶段未结束） |
+| `bbk-premap=1` 共享缓存预映射 | ❌ panic |
+| UART 日志拖慢 | 部分（`bbk sr` 1028 → 518 行），非主因 |
+| 总线宽度 | 8-bit 可用但吞吐未改善（瓶颈是命令数） |
+
+## 工程改进
+
+| 项 | 结果 |
+|---|---|
+| CI 缓存（`actions/cache`） | ✅ 构建 45–60 分钟 → **11.5 分钟** |
+| 本地 macOS 工具链 | ✅ CLT 26.6 + clang 21 + Python 3.12 + cmake 3.30.5 + ninja 1.12.1 |
+| 本地 XNU 构建 | ⏳ 可编到 DriverKit 头文件阶段（缺该 SDK） |
