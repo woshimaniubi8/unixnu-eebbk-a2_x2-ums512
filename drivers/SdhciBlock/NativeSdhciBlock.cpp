@@ -787,50 +787,6 @@ bool NativeSdhciBlock::readAheadBlocks(uint64_t lba, uint32_t blocks, void *out)
 
 bool NativeSdhciBlock::readBlocks(uint64_t lba, uint32_t blocks)
 {
-    // Read-only consistency probe: does a 512-block transfer return the same
-    // bytes as an 8-block transfer at the same LBA?  Nothing is cached here.
-    {
-        static bool probed = false;
-        unsigned enable = 0;
-        PE_parse_boot_argn("bbk-emmc-probe", &enable, sizeof(enable));
-        if (enable == 1 && !probed) {
-            probed = true;
-            uint8_t small[8 * kBlockBytes];
-            uint8_t big[8 * kBlockBytes];
-            if (dataCommand(18, 0, 8)) {
-                memcpy(small, sectorData(), sizeof small);
-                if (dataCommand(18, 0, kReadAheadBlocks)) {
-                    memcpy(big, sectorData(), sizeof big);
-                    unsigned diff = 0;
-                    for (unsigned i = 0; i < sizeof small; ++i) {
-                        if (small[i] != big[i]) ++diff;
-                    }
-                    IOLog("bbk emmc probe: big-vs-small diff=%u first=%02x/%02x\n",
-                          diff, small[0], big[0]);
-                } else {
-                    IOLog("bbk emmc probe: 512-block read failed\n");
-                }
-            } else {
-                IOLog("bbk emmc probe: 8-block read failed\n");
-            }
-        }
-    }
-    const uint64_t bbkStart = mach_absolute_time();
-    {
-        unsigned cache = 0;
-        PE_parse_boot_argn("bbk-emmc-cache", &cache, sizeof(cache));
-        if (cache == 1 && blocks < kReadAheadBlocks && blocks * kBlockBytes <= kBlockBytes * 64) {
-            // The caller reads the controller's DMA buffer, so the cached bytes
-            // have to land there, not in a private scratch buffer.
-            if (readAheadBlocks(lba, blocks, const_cast<uint8_t *>(sectorData()))) {
-                __atomic_fetch_add(&native_sdhci_read_requests, 1, __ATOMIC_RELAXED);
-                return true;
-            }
-        }
-    }
-    if (blocks == 1) return readSector(lba);
-    // Opt-in bus width switch: the host runs 1-bit after the bootloader, which
-    // caps the eMMC at a fraction of its bandwidth and makes every read wait.
     {
         static bool widthTried = false;
         if (!widthTried) {
@@ -844,6 +800,16 @@ bool NativeSdhciBlock::readBlocks(uint64_t lba, uint32_t blocks)
                     switchBusWidthLocked(width);
                     IOLockUnlock(lock);
                 }
+            }
+        }
+    }
+    {
+        unsigned cache = 0;
+        PE_parse_boot_argn("bbk-emmc-cache", &cache, sizeof(cache));
+        if (cache == 1 && blocks < kReadAheadBlocks) {
+            if (readAheadBlocks(lba, blocks, const_cast<uint8_t *>(sectorData()))) {
+                __atomic_fetch_add(&native_sdhci_read_requests, 1, __ATOMIC_RELAXED);
+                return true;
             }
         }
     }
