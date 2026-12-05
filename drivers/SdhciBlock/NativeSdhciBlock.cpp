@@ -748,6 +748,7 @@ uint64_t gReadAheadStart;
 uint32_t gReadAheadBlocks;
 uint32_t gReadAheadHits, gReadAheadMisses;
 IOLock *gReadAheadLock;
+const void *gReadAheadOwner;
 }  // namespace
 
 bool NativeSdhciBlock::readAheadBlocks(uint64_t lba, uint32_t blocks, void *out)
@@ -758,7 +759,9 @@ bool NativeSdhciBlock::readAheadBlocks(uint64_t lba, uint32_t blocks, void *out)
     }
     const uint64_t bytes = (uint64_t)blocks * kBlockBytes;
     IOLockLock(gReadAheadLock);
-    if (gReadAheadBlocks && lba >= gReadAheadStart &&
+    // Two SHNGROOT windows share this driver class, so a hit must belong to the
+    // same block device that filled the window.
+    if (gReadAheadBlocks && gReadAheadOwner == this && lba >= gReadAheadStart &&
         lba + blocks <= gReadAheadStart + gReadAheadBlocks) {
         memcpy(out, gReadAhead + (lba - gReadAheadStart) * kBlockBytes, bytes);
         ++gReadAheadHits;
@@ -775,6 +778,7 @@ bool NativeSdhciBlock::readAheadBlocks(uint64_t lba, uint32_t blocks, void *out)
     }
     memcpy(gReadAhead, sectorData(), kReadAheadBlocks * kBlockBytes);
     gReadAheadStart = start;
+    gReadAheadOwner = this;
     gReadAheadBlocks = kReadAheadBlocks;
     memcpy(out, gReadAhead + (lba - start) * kBlockBytes, bytes);
     IOLockUnlock(gReadAheadLock);
