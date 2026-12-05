@@ -623,12 +623,9 @@ bool NativeSdhciBlock::dataCommandLocked(uint32_t commandIndex, uint64_t argumen
         if ((status & kIntDmaInterrupt) != 0) {
             write32(kNormalIntStatus, kIntDmaInterrupt);
         }
-        // The two completion bits are write-1-to-clear and are not latched
-        // together, so requiring both at once can spin until the timeout and
-        // hold the controller lock for two seconds.  Either one means the
-        // command and its data phase are done.
         if (((status & kIntError) != 0) ||
-            ((status & (kIntCommandComplete | kIntTransferComplete)) != 0)) {
+            ((status & (kIntCommandComplete | kIntTransferComplete)) ==
+             (kIntCommandComplete | kIntTransferComplete))) {
             finished = true;
             break;
         }
