@@ -358,6 +358,7 @@ private:
     bool dataCommand(uint32_t commandIndex, uint64_t argument, uint32_t blocks = 1);
     bool setBlockCountLocked(uint32_t blocks);
     bool switchBusWidthLocked(uint32_t width);
+    bool readAheadBlocks(uint64_t lba, uint32_t blocks, void *out);
     bool dataCommandLocked(uint32_t commandIndex, uint64_t argument, uint32_t blocks);
     bool readSector(uint64_t emmcLba);
     bool readBlocks(uint64_t emmcLba, uint32_t blocks);
@@ -737,9 +738,64 @@ bool NativeSdhciBlock::readSector(uint64_t emmcLba)
     return true;
 }
 
+namespace {
+// One-slot read-ahead: the file system asks for 4 KB at a time and every
+// command costs about 300 us of controller time, so a boot spends minutes in
+// command overhead.  A 256 KB window turns most of those into memory copies.
+constexpr uint32_t kReadAheadBlocks = 512;
+uint8_t gReadAhead[kReadAheadBlocks * kBlockBytes];
+uint64_t gReadAheadStart;
+uint32_t gReadAheadBlocks;
+uint32_t gReadAheadHits, gReadAheadMisses;
+IOLock *gReadAheadLock;
+}  // namespace
+
+bool NativeSdhciBlock::readAheadBlocks(uint64_t lba, uint32_t blocks, void *out)
+{
+    if (!gReadAheadLock) {
+        gReadAheadLock = IOLockAlloc();
+        if (!gReadAheadLock) return false;
+    }
+    const uint64_t bytes = (uint64_t)blocks * kBlockBytes;
+    IOLockLock(gReadAheadLock);
+    if (gReadAheadBlocks && lba >= gReadAheadStart &&
+        lba + blocks <= gReadAheadStart + gReadAheadBlocks) {
+        memcpy(out, gReadAhead + (lba - gReadAheadStart) * kBlockBytes, bytes);
+        ++gReadAheadHits;
+        IOLockUnlock(gReadAheadLock);
+        return true;
+    }
+    ++gReadAheadMisses;
+    gReadAheadBlocks = 0;
+    const uint64_t start = lba & ~(uint64_t)(kReadAheadBlocks - 1);
+    const bool ok = dataCommand(18, start, kReadAheadBlocks);
+    if (!ok) {
+        IOLockUnlock(gReadAheadLock);
+        return false;
+    }
+    memcpy(gReadAhead, sectorData(), kReadAheadBlocks * kBlockBytes);
+    gReadAheadStart = start;
+    gReadAheadBlocks = kReadAheadBlocks;
+    memcpy(out, gReadAhead + (lba - start) * kBlockBytes, bytes);
+    IOLockUnlock(gReadAheadLock);
+    return true;
+}
+
 bool NativeSdhciBlock::readBlocks(uint64_t lba, uint32_t blocks)
 {
     const uint64_t bbkStart = mach_absolute_time();
+    {
+        unsigned cache = 0;
+        PE_parse_boot_argn("bbk-emmc-cache", &cache, sizeof(cache));
+        if (cache == 1 && blocks < kReadAheadBlocks && blocks * kBlockBytes <= kBlockBytes * 64) {
+            static uint8_t small[64 * kBlockBytes];
+            if (blocks * kBlockBytes <= sizeof small &&
+                readAheadBlocks(lba, blocks, small)) {
+                __atomic_fetch_add(&native_sdhci_read_requests, 1, __ATOMIC_RELAXED);
+                return true;
+            }
+        }
+    }
     if (blocks == 1) return readSector(lba);
     // Opt-in bus width switch: the host runs 1-bit after the bootloader, which
     // caps the eMMC at a fraction of its bandwidth and makes every read wait.
