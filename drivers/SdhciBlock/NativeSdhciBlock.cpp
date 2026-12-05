@@ -790,7 +790,7 @@ bool NativeSdhciBlock::readBlocks(uint64_t lba, uint32_t blocks)
         if (cache == 1 && blocks < kReadAheadBlocks && blocks * kBlockBytes <= kBlockBytes * 64) {
             // The caller reads the controller's DMA buffer, so the cached bytes
             // have to land there, not in a private scratch buffer.
-            if (readAheadBlocks(lba, blocks, sectorData())) {
+            if (readAheadBlocks(lba, blocks, const_cast<uint8_t *>(sectorData()))) {
                 __atomic_fetch_add(&native_sdhci_read_requests, 1, __ATOMIC_RELAXED);
                 return true;
             }
