@@ -357,6 +357,7 @@ private:
     bool waitCommandIdle(uint32_t milliseconds);
     bool dataCommand(uint32_t commandIndex, uint64_t argument, uint32_t blocks = 1);
     bool setBlockCountLocked(uint32_t blocks);
+    bool switchBusWidthLocked(uint32_t width);
     bool dataCommandLocked(uint32_t commandIndex, uint64_t argument, uint32_t blocks);
     bool readSector(uint64_t emmcLba);
     bool readBlocks(uint64_t emmcLba, uint32_t blocks);
@@ -518,6 +519,38 @@ bool NativeSdhciBlock::dataCommand(uint32_t commandIndex, uint64_t argument, uin
         IOLockUnlock(lock);
     }
     return ok;
+}
+
+bool NativeSdhciBlock::switchBusWidthLocked(uint32_t width)
+{
+    if (!waitCommandIdle(2000)) return false;
+    const uint32_t value = (width == 8) ? 2u : 1u;
+    write32(kNormalIntSignal, 0);
+    write32(kNormalIntEnable, 0xFFFFFFFFU);
+    write32(kNormalIntStatus, 0xFFFFFFFFU);
+    // MMC SWITCH (CMD6): access=3 write byte, index=183 BUS_WIDTH.
+    write32(kArgument, (3U << 24) | (183U << 16) | (value << 8));
+    write32(kTransferMode, (6U << 24) | (kCommandDataPresent & ~0x00200000U));
+    bool finished = false;
+    uint32_t status = 0;
+    for (uint32_t spin = 0; spin < 20000; ++spin) {
+        status = read32(kNormalIntStatus);
+        if (status & (kIntError | kIntCommandComplete)) { finished = true; break; }
+        IODelay(10);
+    }
+    write32(kNormalIntStatus, 0xFFFFFFFFU);
+    write32(kNormalIntEnable, 0);
+    if (!finished || (status & kIntError)) {
+        IOLog("NativeSdhciBlock: bus width %u switch failed status=0x%08x\n", width, status);
+        return false;
+    }
+    if (width == 8) {
+        write16(kHostControl2, static_cast<uint16_t>(read16(kHostControl2) | 0x0020U));
+    } else {
+        write8(kHostControl1, static_cast<uint8_t>(read8(kHostControl1) | 0x02U));
+    }
+    IOLog("NativeSdhciBlock: bus width set to %u-bit\n", width);
+    return true;
 }
 
 bool NativeSdhciBlock::setBlockCountLocked(uint32_t blocks)
@@ -707,6 +740,24 @@ bool NativeSdhciBlock::readSector(uint64_t emmcLba)
 bool NativeSdhciBlock::readBlocks(uint64_t lba, uint32_t blocks)
 {
     if (blocks == 1) return readSector(lba);
+    // Opt-in bus width switch: the host runs 1-bit after the bootloader, which
+    // caps the eMMC at a fraction of its bandwidth and makes every read wait.
+    {
+        static bool widthTried = false;
+        if (!widthTried) {
+            widthTried = true;
+            unsigned width = 0;
+            PE_parse_boot_argn("bbk-emmc-bus", &width, sizeof(width));
+            if (width == 4 || width == 8) {
+                IOLock *lock = controllerLock();
+                if (lock) {
+                    IOLockLock(lock);
+                    switchBusWidthLocked(width);
+                    IOLockUnlock(lock);
+                }
+            }
+        }
+    }
     cmdSectorIndex += blocks;
     if (!dataCommand(18, lba, blocks)) {
         __atomic_fetch_add(&native_sdhci_read_failures, 1, __ATOMIC_RELAXED);
