@@ -30,7 +30,6 @@ bbk-a2-skip-root-auth.patch
 # 9): prints the SystemOS mount, the dyld cache lookups, the shared-region
 # carrier decision and the injected DYLD_SHARED_CACHE_DIR.  Remove this entry
 # once the shared region works.
-bbk-a2-owner-cache-debug.patch
 
 # BBK A2 bring-up: preload the owner's main dyld shared cache into the task's
 # shared region before launchd execs (like iBoot does), so dyld's
