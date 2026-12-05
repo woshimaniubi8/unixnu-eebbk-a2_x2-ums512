@@ -442,6 +442,17 @@ jobs:
           ./unixnu defconfig bbk-a2_defconfig -D "$GITHUB_WORKSPACE/device"
           ./unixnu status -D "$GITHUB_WORKSPACE/device" | tee "$GITHUB_WORKSPACE/status.txt"
 
+      - name: Cache UniXNU build inputs
+        if: inputs.steps != 'seed only'
+        uses: actions/cache@v4
+        with:
+          path: |
+            UniXNU/.cache
+            UniXNU/build
+          key: unixnu-${{ runner.os }}-${{ hashFiles('device/patches/xnu/series', 'device/configs/bbk-a2_defconfig') }}
+          restore-keys: |
+            unixnu-${{ runner.os }}-
+
       - name: Build kernel
         if: inputs.steps != 'seed only'
         working-directory: UniXNU
