@@ -106,8 +106,8 @@ index dcebcb8..ba80e4d 100644
  		} else {
  			/* retrieve address of its first mapping... */
  			kr = vm_shared_region_start_address(shared_region, &start_address, task);
-+			printf("bbk sr: check_np pid=%d kr=0x%x start=0x%llx\n",
-+			    proc_getpid(p), kr, (unsigned long long)start_address);
++			/* Per-syscall tracing removed for performance. */
++			(void)p; (void)kr; (void)start_address;
  			if (kr != KERN_SUCCESS) {
  				SHARED_REGION_TRACE_ERROR(("shared_region: %p [%d(%s)] "
  				    "check_np(0x%llx) "
