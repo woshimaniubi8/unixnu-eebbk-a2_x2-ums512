@@ -787,6 +787,7 @@ bool NativeSdhciBlock::readAheadBlocks(uint64_t lba, uint32_t blocks, void *out)
 
 bool NativeSdhciBlock::readBlocks(uint64_t lba, uint32_t blocks)
 {
+    const uint64_t bbkStart = mach_absolute_time();
     {
         static bool widthTried = false;
         if (!widthTried) {
