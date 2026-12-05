@@ -1517,3 +1517,48 @@ NativeSdhciBlock: cmd18 lock acquired ns=201337692                 单次锁等�
 | CI 缓存（`actions/cache`） | ✅ 构建 45–60 分钟 → **11.5 分钟** |
 | 本地 macOS 工具链 | ✅ CLT 26.6 + clang 21 + Python 3.12 + cmake 3.30.5 + ninja 1.12.1 |
 | 本地 XNU 构建 | ⏳ 可编到 DriverKit 头文件阶段（缺该 SDK） |
+
+## 补充结论（第 25 轮）：数十秒延迟的归因
+
+用户反馈："长按按键之后数十秒才出现关机界面"。
+
+### 实测
+
+| 环节 | 耗时 | 结论 |
+|---|---|---|
+| 按键识别（GPIO/EIC） | < 10 ms | 正常 |
+| HID 上报（`bbk input: keys mask=0x2`） | < 200 ms | 正常 |
+| 合成器出帧 | 53 ms/帧 ≈ 19 fps | 偏慢，但不足以解释数十秒 |
+| **SpringBoard 收到按键后的动作** | **35 秒内无任何日志** | **被阻塞** |
+
+### 归因
+
+同一份日志里仍在报：
+
+```
+UMD_INIT: LoadAllUserSessions: diskLoadUserSessions failed
+UMD_INIT: Erase Install or normal boot, no USerSessions to Load...
+bbk: ignoring userspace panic: UserManagement early boot task ...
+```
+
+即 **用户会话表仍然缺失**（上一阶段就存在的阻塞点）。
+SpringBoard 的电源菜单依赖 runningboardd / usermanagerd 的会话信息，
+会话缺失时这些调用会走到超时路径——这与"数十秒后界面才出现"的时间尺度吻合。
+
+### 尝试与结果
+
+| 尝试 | 结果 |
+|---|---|
+| 重新开启 SpringBoard 的 stderr 追踪以定位卡点 | ❌ 追踪量过大，UART 被压垮 → `Failed to mount root device` |
+| 32 KB 预读窗口（第 5 次缓存尝试） | 未验证（先被追踪问题打断） |
+
+### 结论
+
+"数十秒"不是帧率问题，也不是输入问题，而是 **SpringBoard 在等待缺失的用户会话服务**。
+要消除它，必须回到"用户会话表"这个根问题上——那是上一个目标阶段就未解决的阻塞点，
+不是显示链路或性能优化能绕过的。
+
+### 已验证有效的两项
+
+1. **GPU 26 MHz → 384 MHz**（`bbk-mali-clock=384`）：动画的 GPU 侧能力提升约 15 倍；
+2. **CI 缓存**：构建 45–60 分钟 → 11.5 分钟。
