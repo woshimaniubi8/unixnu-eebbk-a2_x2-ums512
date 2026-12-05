@@ -739,6 +739,7 @@ bool NativeSdhciBlock::readSector(uint64_t emmcLba)
 
 bool NativeSdhciBlock::readBlocks(uint64_t lba, uint32_t blocks)
 {
+    const uint64_t bbkStart = mach_absolute_time();
     if (blocks == 1) return readSector(lba);
     // Opt-in bus width switch: the host runs 1-bit after the bootloader, which
     // caps the eMMC at a fraction of its bandwidth and makes every read wait.
@@ -766,6 +767,18 @@ bool NativeSdhciBlock::readBlocks(uint64_t lba, uint32_t blocks)
         return false;
     }
     __atomic_fetch_add(&native_sdhci_read_requests, 1, __ATOMIC_RELAXED);
+    {
+        static uint32_t bbkReads;
+        uint64_t bbkNs = 0;
+        absolutetime_to_nanoseconds(mach_absolute_time() - bbkStart, &bbkNs);
+        const uint32_t n = ++bbkReads;
+        if (n <= 16 || (n & 63) == 0) {
+            const uint64_t bytes = (uint64_t)blocks * kBlockBytes;
+            IOLog("bbk emmc: read n=%u blocks=%u bytes=%llu ns=%llu mbps=%llu\n", n, blocks,
+                  (unsigned long long)bytes, (unsigned long long)bbkNs,
+                  (unsigned long long)(bbkNs ? (bytes * 8000ULL) / bbkNs : 0ULL));
+        }
+    }
     return true;
 }
 
