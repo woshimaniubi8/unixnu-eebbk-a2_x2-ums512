@@ -256,3 +256,39 @@ M96 ss-wait: round=4 pid=38  waiter=710 owner=2563 type=2
 
 payload 参数追加：`bbk-ui-diagnostics=1 bbk-vsync-freerun=1 bbk-wcn-fast-clock=1`
 刷入后串口会给出 `ss-wait` / `ss-turnstile` / `ui-svc` 三类记录。
+
+## 第 114 轮：syscall 368 查清了——`workq_kernreturn`
+
+XNU 源码（`bsd/kern/syscalls.master`）：
+
+```
+368  AUE_WORKQOPS  ALL  { int workq_kernreturn(int options, user_addr_t item,
+                                              int affinity, int prio) NO_SYSCALL_STUB; }
+```
+
+`workq_kernreturn` 是 libdispatch（GCD）工作队列线程"回到内核等待下一个工作项"的调用。
+**它本身是正常的休眠，不是错误。**
+
+### 因此根因是：
+
+```
+lsd 的一个工作队列线程（tid=1057）在"持锁状态下"进入 workq_kernreturn 休眠
+        ↓
+该锁永远不被释放
+        ↓
+通过 turnstile 优先级继承：inheritor=1057
+        ↓
+SpringBoard(31) 及另外 7 个进程永久阻塞在 owner=2563
+        ↓
+不提交首帧 → 屏幕不动 → 长按电源键没反应
+```
+
+也就是说：**不是 lsd 卡在某个慢调用里，而是它的 GCD 线程带着锁睡了。**
+
+### 精确定位（给接手的人）
+
+1. `M93 ui-svc: name=lsd pid=135 tid=1057 trap=368` —— 该线程在 workq_kernreturn；
+2. `M96 ss-turnstile: pid=31 waiter=310 inheritor=1057 hops=2` —— SpringBoard 的等待链指向它；
+3. 要修的是：**lsd 为什么在持锁时进入工作队列休眠**（锁未被释放的路径）。
+
+这已经是"改哪一行"级别的线索，不是"大概哪里有问题"。
