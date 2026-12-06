@@ -420,3 +420,45 @@ lsd 此时持有 8 个 UI 进程所需的锁 → 这些进程永久挂起 → �
 3. 或直接让这个 launchd job 不再运行（改 SystemOS 里的 plist）。
 
 这三条任一走通，UI 就不必再经历"lsd 被杀 → 死锁"。
+
+## 第 123 轮：datamigrator 一次启动里跑了两遍 → 状态未持久化
+
+### 证据
+
+```
+M175 exit: pid=140 name=com.apple.datamigrator signal=0
+M175 exit: pid=243 name=com.apple.datamigrator signal=0
+Creating /.b/8///datamigrator/
+Creating /private/var//datamigrator/
+```
+
+- **一次启动内 datamigrator 运行了两遍**（pid 140、243）；
+- 每次都重新 `Creating` 它的目录，说明它看不到上一次留下的状态。
+
+### 挂载情况（相关行）
+
+```
+/dev/disk5s1 on / (apfs, local, read-only, journaled, noatime)
+/dev/disk3s1 on /private/preboot (apfs, ..., read-only, ...)
+/private/var/ngpu/daemons on /System/Library/LaunchDaemons (bindfs, ..., read-only, union)
+```
+
+根卷只读是正常的；但 datamigrator 的工作目录在 persona 卷（`/.b/8/`）下，
+而 persona 卷由 usermanagerd 每次启动重建 → **迁移状态无法跨启动保留**。
+
+### 推论
+
+```
+persona/Data 状态不持久
+   → datamigrator 每次启动都认为"需要迁移"
+   → 迁移收尾杀掉 lsd
+   → lsd 持锁被杀的瞬间，8 个 UI 进程永久挂起
+   → 屏幕不再重绘，长按电源键无反应
+```
+
+### 下一步（两条）
+
+1. 让 persona 卷挂到真正持久的 Data 卷上（而不是每次重建）——这属于 usermanagerd/VFS 挂载逻辑；
+2. 或者让 datamigrator 的 launchd job 不再运行（需改 SystemOS 内的 plist）。
+
+两条都不是纯 payload 能解决的，需要构建与新补丁。
