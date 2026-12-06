@@ -1,13 +1,21 @@
 --- a/NativeLegacyDisplay.cpp
 +++ b/NativeLegacyDisplay.cpp
-@@ -470,7 +470,13 @@
+@@ -439,8 +439,21 @@
+     }
      // Selector 72's registration of a vsync client ends in kickSwapQueue (slot 290), which arms the tick; the tick stops by itself once
      // the last client is removed.
++    // Bring-up switch: let the tick free-run so a compositor that waits for
++    // the first vsync can proceed even before it registers a client.
++    static bool vsyncFreeRun() {
++        static int enabled = -1;
++        if (enabled < 0) { unsigned v = 0; PE_parse_boot_argn("bbk-vsync-freerun", &v, sizeof(v)); enabled = v ? 1 : 0; }
++        return enabled == 1;
++    }
      void armVsync() {
 -        if(!vsyncTimer || vsyncArmed || !vsyncWanted())return;
 +        static bool loggedNoClient=false,loggedArm=false;
 +        if(!vsyncTimer || vsyncArmed)return;
-+        if(!vsyncWanted()) {
++        if(!vsyncWanted() && !vsyncFreeRun()) {
 +            if(!loggedNoClient) {loggedNoClient=true;IOLog("M152 display: vsync no client yet\n");}
 +            return;
 +        }
@@ -15,3 +23,12 @@
          vsyncArmed=true;vsyncNext=mach_absolute_time()+vsyncInterval;
          vsyncTimer->wakeAtTime(vsyncNext);native_legacy_vsync_observed(0,vsyncHz);
      }
+@@ -448,7 +461,7 @@
+     void vsyncTick() {
+         vsyncArmed=false;
+         if(!vsyncTimer)return;
+-        if(!vsyncWanted()){native_legacy_vsync_observed(2,vsyncHz);return;}
++        if(!vsyncWanted() && !vsyncFreeRun()){native_legacy_vsync_observed(2,vsyncHz);return;}
+         const uint64_t now=mach_absolute_time();
+         native_legacy_vsync_notify(this,now,mach_continuous_time(),vsyncInterval);
+         native_legacy_vsync_observed(1,vsyncHz);
