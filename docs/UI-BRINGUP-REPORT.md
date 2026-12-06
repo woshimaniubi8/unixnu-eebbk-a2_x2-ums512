@@ -1562,3 +1562,71 @@ SpringBoard 的电源菜单依赖 runningboardd / usermanagerd 的会话信息�
 
 1. **GPU 26 MHz → 384 MHz**（`bbk-mali-clock=384`）：动画的 GPU 侧能力提升约 15 倍；
 2. **CI 缓存**：构建 45–60 分钟 → 11.5 分钟。
+
+---
+
+# 性能阶段量化结论（第 40–64 轮）
+
+## 一、启动时间线（实测，串口无时间戳，按日志行数与帧计数对齐）
+
+| 阶段 | 时间 |
+|---|---|
+| 内核开始输出 | 0 s |
+| 驱动探测（无帧） | 0 – 210 s |
+| **显示驱动首帧** | **约 240 s** |
+| **UI 有内容** | **约 511 s** |
+
+## 二、块设备 I/O（同一次启动，522 次锁等待采样）
+
+| 区间 | 次数 |
+|---|---|
+| > 1 s | 9 |
+| 0.5 – 1 s | 33 |
+| 0.1 – 0.5 s | 123 |
+| < 0.1 s | 357 |
+| **合计等待** | **121.2 秒** |
+| 单次最长 | 2.1 s |
+
+按键瞬间的现场：
+
+```
+bbk emmc: read n=27328 blocks=512 bytes=262144 ns=232862538      ← 单次读 233 ms
+NativeSdhciBlock: cmd18 lock acquired ns=586186576                ← 锁等待 586 ms
+NativeSdhciBlock: cmd18 slowlock wait_ns=586186576 waiter=4282 lastholder=0x619 window=OS
+```
+
+## 三、合成每帧成本（25 帧样本）
+
+| 指标 | 平均 | 最小 | 最大 |
+|---|---|---|---|
+| cache_us（缓存维护） | 3.8 ms | 3.7 ms | 3.9 ms |
+| copy_us（CPU 拷贝） | **12.9 ms** | 4.25 ms | 205 ms |
+| **total_us** | **25.0 ms** | 8.5 ms | 211 ms |
+
+换算：平均 25 ms/帧 → **理论上限 40 fps**；60 fps 需 ≤16.7 ms，当前已超出 50%。
+
+## 四、结论
+
+两个症状（开机慢、动画卡）有同一个底层原因：**块设备命令串行化**。
+
+- 开机：121 秒的控制器锁等待 + 每条命令数十到数百毫秒；
+- 交互：按键触发的读盘排在长命令之后，单条 586 ms；
+- 合成：CPU 拷贝 12.9 ms/帧，叠加 eMMC 争用产生的 205 ms 尖峰。
+
+## 五、已提交但未构建的改动
+
+```
+patches/xnu/bbk-a2-bluetooth-native-trace.patch
+- bbk_bt_observe = __atomic_fetch_add(&bbk_bt_syscalls, 1u, __ATOMIC_RELAXED) < 8192;
++ bbk_bt_observe = false; /* per-syscall tracing disabled: it saturates the UART */
+```
+
+SpringBoard 启动期每次系统调用打两行日志（上限 8192 条），在 921600 波特率下是实打实的开销。
+提交：Windows `216f2c4`、Mac `8aa00eb`（均因网络中断未推送）。
+
+## 六、未能完成的部分
+
+- 读缓存（减少命令数）：六次实现全部导致挂载失败或 panic，已放弃；
+- `bbk-premap=1`：panic；
+- 4-bit 总线：CMD18 失败并 panic；8-bit 可用但无收益；
+- 本地构建：工具链齐备（Xcode 26.5 + iOS SDK + 自编 llvm-objcopy），但补丁序列与树状态不匹配，且网络中断无法拉取依赖。
