@@ -89,13 +89,14 @@ index bcdc36a..f229c59 100644
  
  	/*
  	 * So that init task is set with uid,gid 0 token
-@@ -8181,6 +8229,8 @@ load_init_program(proc_t p)
+@@ -8181,6 +8229,9 @@ load_init_program(proc_t p)
  	user_addr_t init_envp = USER_ADDR_NULL;
  #if defined(XNU_OWNER_CACHE_MOUNT) && XNU_OWNER_CACHE_MOUNT
  	int cache_error = native_owner_cache_prepare(p, (user_addr_t)scratch_addr, &init_envp);
 +	printf("bbk init: cache_prepare err=%d envp=0x%llx\n", cache_error,
 +	    (unsigned long long)init_envp);
- 	if (cache_error) panic("offline owner SystemOS mount failed: %d", cache_error);
+ -	if (cache_error) panic("offline owner SystemOS mount failed: %d", cache_error);
++	if (cache_error) printf("bbk init: SystemOS mount failed %d (continuing)\n", cache_error);
  #endif
  #if defined(XNU_OWNER_DATA_MOUNT) && XNU_OWNER_DATA_MOUNT
 diff --git a/bsd/vm/vm_unix.c b/bsd/vm/vm_unix.c
