@@ -1,25 +1,28 @@
 --- a/NativeLegacyDisplay.cpp
 +++ b/NativeLegacyDisplay.cpp
-@@ -439,10 +439,17 @@
+@@ -434,13 +434,20 @@
+         flip(kBootIova,kBootStride);directBoot=true;shownSlot=-1;
+         native_legacy_direct[8]=native_legacy_direct[8]+1;
      }
-     // Selector 72's registration of a vsync client ends in kickSwapQueue (slot 290), which arms the tick; the tick stops by itself once
-     // the last client is removed.
-+    // Bring-up switch: let the tick free-run so a compositor that waits for
-+    // the first vsync can proceed even before it registers a client.
++    // Bring-up switch: free-run the vsync tick even while no client has
++    // registered, so a compositor that waits for the first tick can proceed.
 +    static bool vsyncFreeRun() {
 +        static int enabled = -1;
 +        if (enabled < 0) { unsigned v = 0; PE_parse_boot_argn("bbk-vsync-freerun", &v, sizeof(v)); enabled = v ? 1 : 0; }
 +        return enabled == 1;
 +    }
+     bool vsyncWanted() const {
+         const void *head=nullptr;memcpy(&head,reinterpret_cast<const unsigned char *>(this)+kLegacyVsyncClients,sizeof(head));return head;
+     }
+     // Selector 72's registration of a vsync client ends in kickSwapQueue (slot 290), which arms the tick; the tick stops by itself once
+     // the last client is removed.
      void armVsync() {
-         static bool loggedNoClient=false,loggedArm=false;
-         if(!vsyncTimer || vsyncArmed)return;
--        if(!vsyncWanted()) {
-+        if(!vsyncWanted() && !vsyncFreeRun()) {
-             if(!loggedNoClient) {loggedNoClient=true;IOLog("M152 display: vsync no client yet\n");}
-             return;
-         }
-@@ -454,7 +461,7 @@
+-        if(!vsyncTimer || vsyncArmed || !vsyncWanted())return;
++        if(!vsyncTimer || vsyncArmed || (!vsyncWanted() && !vsyncFreeRun()))return;
+         vsyncArmed=true;vsyncNext=mach_absolute_time()+vsyncInterval;
+         vsyncTimer->wakeAtTime(vsyncNext);native_legacy_vsync_observed(0,vsyncHz);
+     }
+@@ -448,7 +455,7 @@
      void vsyncTick() {
          vsyncArmed=false;
          if(!vsyncTimer)return;
