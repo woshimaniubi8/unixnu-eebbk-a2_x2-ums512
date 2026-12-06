@@ -1784,3 +1784,33 @@ vsync 不是终点，而是**一道门**：打开它，启动能推进到 System
 
 要修它，需要查清这 204 ms 期间 CPU 在做什么（谁持锁、谁屏蔽中断），
 这不是靠调整拷贝或日志能解决的，需要在内核里加更细的探针。
+
+### 204 ms 停顿的相邻日志（frame 6）
+
+```
+wifi-net: request 135: type 103 get len 1228 val 0 -> 2
+M151 display: cpu frame=5 ... cache_us=3700 copy_us=4705 total_us=8495
+bbk display: copy 5: 9216000 bytes in 4704 us
+bbk display: transfer n=5 status=0x0 bytes=9216000
+wifi-net: request 136: type 383 set len 4104 val 0 -> 102
+M175 exit: pid=113 name=xpcproxy
+M151 display: cpu frame=6 ... cache_us=204548 ...            ← 204 ms
+```
+
+### 观察
+
+- 尖峰帧的前一行就是 WiFi 配置请求（`type 383 set len 4104`）；
+- 同类 204 ms 停顿在 frame 6/9/12 上反复出现，间隔 3–4 帧；
+- 停顿交替落在 `cache_us` 与 `copy_us`，说明不是某一段代码慢，而是**整条线程被停住**。
+
+### 假设（未验证）
+
+WiFi 驱动的同步请求（`wifi-net request`）持有锁或屏蔽抢占约 200 ms，
+把显示线程的缓存维护/拷贝推迟，表现为单帧卡 204 ms。
+
+### 验证方法（未做）
+
+1. 加一个 `bbk-wcn=0` 之类的开关关掉 WiFi，看尖峰是否消失（需要构建）；
+2. 或在内核里记录 204 ms 期间的持锁者（需要更细的探针）。
+
+现有代码只有 `bbk-wcn-fast-clock`，没有禁用开关，所以这一条本轮无法用纯 payload 验证。
