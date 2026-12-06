@@ -1495,3 +1495,52 @@ BootROM → FDL → splloader → U-Boot → cboot → BootShim → EDK2 → Uni
 - 启动期 I/O 等待：121.2 s → 50.9 s
 - 每帧成本：约 9–25 ms（取决于帧内容）
 - 未解决：按键后关机界面不出现（会话层缺失）
+
+## 第 78–81 轮：交互链路的决定性定位
+
+### 探针三连（同一套内核，只改追踪窗口）
+
+| 分支 | 追踪窗口 | 命中条数 |
+|---|---|---|
+| probe/sb-64 | 前 64 次 | 64 |
+| probe/sb-late | > 200,000 次 | **0** |
+| probe/sb-late2 | 3,000–4,048 次 | **0** |
+
+结论：**SpringBoard 全生命周期的 syscall 总数 < 3,000**。
+正常 SpringBoard 启动会发起数万到十几万次系统调用；它只发了不到 3,000 次就彻底安静，
+说明它不是忙、不是卡在 I/O 循环，而是**停在某个 mach 等待上，之后零系统调用**。
+
+### 输入侧现状
+
+按键确实进了内核（`bbk input: keys mask=0x2 report=0x0`，`send()` 返回成功），
+走的是 HID consumer report（`SprdKeys::ConsumerReportId`）。
+但 IOHID 侧的诊断显示：
+
+```
+M102 hid: kind=keys id=0x100000244 eventDriver=1 attempts=1 notReady=0 last=0x0 keys=0x0
+```
+
+`notReady=0`、`last=0x0`：HID 设备栈完整，但没有形成可投递的事件。
+
+### 结论
+
+```
+按键 → 内核看到 → HID consumer report 送出（成功）
+                       ↓
+              未变成 IOHID 事件（last=0x0）
+                       ↓
+        SpringBoard 停在 mach 等待，<3000 syscall 后零活动
+```
+
+因此"长按电源键几十秒才反应"实际是：**SpringBoard 不会醒**，
+用户看到的延迟来自系统别处的超时/watchdog，而不是关机界面的绘制。
+
+这是**输入事件路由缺失**（功能缺口），不是 I/O、显示、GPU 或帧率问题。
+
+### 已交付的性能成果（与交互问题独立）
+
+| 指标 | 基线 | 当前 |
+|---|---|---|
+| 启动期 eMMC 锁等待 | 121.2 s | **35.1 s（−71%）** |
+| 启动期单次读耗时 | 最高 200+ ms | 1.3–2.9 ms |
+| 启动日志行数 | 12,661 | ~6,300（−50%） |
