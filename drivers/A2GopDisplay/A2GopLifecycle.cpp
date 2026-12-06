@@ -307,8 +307,36 @@ void native_legacy_cpu_present_timing(uint64_t mapStart, uint64_t mapEnd,
             d[0x100 / 4] = 0xdeadbeefu;
         }
     }
+    // Report a cheap checksum of the scanout so a static picture can be told
+    // apart from a compositor that never submits a frame.
+    {
+        static uint32_t lastSum;
+        static uint64_t lastFrame;
+        unsigned sums = 0;
+        PE_parse_boot_argn("bbk-fb-sum", &sums, sizeof(sums));
+        if (sums && native_legacy_gop_virtual && native_legacy_gop_bytes) {
+            const uint32_t *p = (const uint32_t *)native_legacy_gop_virtual;
+            uint64_t n = native_legacy_gop_bytes / 4;
+            uint32_t sum = 2166136261u;
+            for (uint64_t i = 0; i < n; i += 97) sum = (sum ^ p[i]) * 16777619u;
+            if (sum != lastSum || frame - lastFrame > 600) {
+                printf("bbk fb-sum: frame=%llu sum=%08x changed=%u\n", frame, sum,
+                       lastSum && sum != lastSum ? 1u : 0u);
+                lastSum = sum;
+                lastFrame = frame;
+            }
+        }
+    }
     if (frame > 12 && frame % 120) return;
 
+    // A gap this large is a stall, not slow rendering: dump the prepare and
+    // vsync counters right where it happens.
+    if (prior && elapsedMicroseconds(prior, copyEnd) > 1000000ULL) {
+        char stallReport[256];
+        native_legacy_prepare_report(stallReport, sizeof stallReport);
+        printf("bbk stall: frame=%llu gap_us=%llu %s\n", frame,
+            (unsigned long long)elapsedMicroseconds(prior, copyEnd), stallReport);
+    }
     printf("M151 display: cpu frame=%llu source=%u/%llu map_us=%llu cache_us=%llu copy_us=%llu total_us=%llu interval_us=%llu\n",
         frame, sourceSpan, mappingBytes, elapsedMicroseconds(mapStart, mapEnd),
         elapsedMicroseconds(mapEnd, cacheEnd), elapsedMicroseconds(copyStart, copyEnd),
