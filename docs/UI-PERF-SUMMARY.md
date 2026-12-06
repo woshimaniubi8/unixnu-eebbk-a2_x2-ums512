@@ -500,3 +500,37 @@ for name in ("com.apple.lsdidentifiers.plist", "com.apple.lsdschemes.plist"):
 3. 若 launchd 不认覆盖式 Disabled，则写 `/private/var/db/com.apple.xpc.launchd/disabled.*.plist`。
 
 实现方式：在 `prepare-data-seed.py` 或 userdata 镜像里预置这些文件。
+
+## 第 125 轮：检查 userdata 镜像结构——Data 卷不在镜像里
+
+把 `userdata-root.img` 的 OS 窗口（偏移 1 MiB，5.7 GB）取出并挂载：
+
+```
+/dev/disk7 (synthesized)
+   1:  APFS Volume DawnUpdate21H461.J12...   5.7 GB   disk7s1
+   APFS Volume Disk (Role): disk7s1 (System)
+   Sealed: No
+   FileVault: No
+```
+
+**容器里只有一个卷（System）。没有 Data 卷。**
+
+说明 `/private/var`（Data/persona）是设备启动时由 usermanagerd 在容器里新建的，
+并不存在于镜像中 —— 因此"预置 disabled.plist 到 Data"这条路走不通（镜像里没有 Data）。
+
+### 但发现了一件更有用的事
+
+OS 窗口（System 卷）**未密封、未加密**（`Sealed: No`, `FileVault: No`），
+而且里面就包含 `/System/Library/LaunchDaemons/`。
+
+也就是说：**可以直接改镜像里的 datamigrator plist**，把它的 `ProgramArguments`
+换成 `/usr/bin/true`，或置 `Disabled=true`。
+
+### 下一步（新的可行路径）
+
+1. 重新挂载 OS 窗口；
+2. 编辑 `disk7s1` 上的 `/System/Library/LaunchDaemons/com.apple.datamigrator.plist`；
+3. 卸载、把 5.7 GB 窗口写回 `userdata-root.img` 的偏移 1 MiB；
+4. 传回 Windows 刷入。
+
+由于内核带 `bbk-skip-rootauth`，改 System 卷不会触发签名校验失败（需实测确认）。
