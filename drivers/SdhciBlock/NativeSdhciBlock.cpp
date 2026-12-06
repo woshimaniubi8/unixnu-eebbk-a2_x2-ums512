@@ -776,9 +776,6 @@ bool NativeSdhciBlock::readAheadBlocks(uint64_t lba, uint32_t blocks, void *out)
         IOLockUnlock(gReadAheadLock);
         return false;
     }
-    // The small-request path only invalidates the bytes it asked for, so the
-    // tail of this larger transfer can still be stale in the CPU cache.
-    cacheInvalidate(sectorData(), kReadAheadBlocks * kBlockBytes);
     memcpy(gReadAhead, sectorData(), kReadAheadBlocks * kBlockBytes);
     gReadAheadStart = start;
     gReadAheadOwner = this;
