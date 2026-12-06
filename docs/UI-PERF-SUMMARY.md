@@ -113,3 +113,40 @@ WiFi 停顿消除后帧时序干净了（12 帧全在 8.3–9.8 ms），但长�
 | 每帧成本 | ✅ 已修复（25.0 → 8.9 ms） |
 | 动画卡顿 | ✅ 已修复（204 ms 尖峰 3/12 → 0/12） |
 | **长按电源键出现关机界面** | ❌ 未达成（vsync 客户端缺失 + SystemOS EAUTH） |
+
+## 第 108–109 轮：最优启动参数组合（当前最佳状态）
+
+### 组合实验
+
+| 配置 | panic | 帧数 | vsync |
+|---|---|---|---|
+| 只用 `bbk-vsync-freerun=1` | 1（`SystemOS mount failed: 80`） | 12 | armed |
+| **`bbk-wcn-fast-clock=1` + `bbk-vsync-freerun=1`** | **0** | **12** | **armed with client hz=60** |
+
+**关键发现**：SystemOS 的 `EAUTH(80)` 不是认证算法问题，而是被 204 ms 停顿
+拖到超时。把 WCN 时钟拉高、停顿消失后，挂载恢复正常。
+
+### 该组合的实测
+
+```
+样本 12 帧
+total 平均 10,395 µs   最大 20,104 µs   >50ms 帧 = 0
+M152 display: vsync armed with client hz=60
+UMD_INIT: Found DiskNode: disk5s2 within the Container
+SpringBoard 存活（0 条退出记录）
+panic = 0
+```
+
+### 复现用的完整参数
+
+```
+bbk-wcn-fast-clock=1 bbk-vsync-freerun=1 bbk-dsi-flush=1 bbk-mali-clock=384
+debug=0x144 serial=3 amfi_get_out_of_my_way=1 bbk-skip-rootauth=1
+sheng-gpu-addon=1 gpu-addon=1 ... vsync=60 bbk-sdhci-batch-blocks=512
+bbk-mali-system=1 bbk-mali-userspace=1 sheng-vsync=60
+```
+
+### 仍未解决
+
+即便 vsync armed、无 panic、时序干净，长按电源键后仍无新帧
+（`frame=12` 保持不变）。还差最后一环：事件投递到窗口服务器或首帧提交。
