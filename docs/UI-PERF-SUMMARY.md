@@ -344,3 +344,46 @@ M96 ss-wait: round=15 pid=145 waiter=894 owner=2563 type=2
 
 至此，性能线的三个指标全部达成并复现，交互线的阻塞点已确认是死锁，
 且定位到具体线程（`lsd` tid=1057 在 `workq_kernreturn`）。
+
+## 续查（目标恢复 active 后，第 121 轮起）
+
+### 1) lsd 是被 SIGKILL 杀掉的，不是自己卡死
+
+```
+M175 exit: pid=135 name=lsd raw=0x9 exited=0 status=0 signal=9
+```
+
+随后立刻重启为 pid=252。被杀前的最后两条日志是：
+
+```
+M161 sb msg: pid=101 id=0x0 bits=0x1242718 remote=0x0 size=1
+M161 sb msg: pid=101 id=0x0 bits=0x1240528 remote=0x0 size=1
+```
+
+pid=101 是 `cfprefsd`。
+
+### 2) 同一批被 SIGKILL 的还有
+
+```
+com.apple.mobilemail.appremoval, lsd, maild,
+UARPUpdaterServiceAFU, UARPUpdaterServiceHID,
+UARPUpdaterServiceLegacyAudio, UARPUpdaterServiceUSBPD
+```
+
+### 3) jetsam 配置文件不存在
+
+```
+bbk open: /System/Library/LaunchDaemons/com.apple.jetsamproperties.NonUI.plist -> err=2 (ENOENT)
+bbk open: /AppleInternal/Library/LaunchDaemons/com.apple.jetsamproperties.J120.plist -> err=2 (ENOENT)
+```
+
+没有任何一次成功打开（err=0 的记录为零）。
+
+**推论**：本机是 J120（iPad 型号），但机器里没有对应的 jetsam 属性文件，
+内存限制退回默认值；在这台只有 1–2 GB DRAM 的设备上，默认限制很可能过小，
+导致守护进程被 SIGKILL。lsd 被杀后，等它锁的 8 个 UI 进程就永久挂起。
+
+### 下一步
+
+1. 确认这些 SIGKILL 是否来自 memorystatus/jetsam（而不是 launchd 的正常回收）；
+2. 若是，想办法提供 jetsam 属性（放到 SystemOS 对应路径），或找一个能放宽限制的启动参数。
