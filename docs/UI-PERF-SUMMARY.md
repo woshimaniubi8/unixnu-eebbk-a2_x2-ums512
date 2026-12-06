@@ -387,3 +387,36 @@ bbk open: /AppleInternal/Library/LaunchDaemons/com.apple.jetsamproperties.J120.p
 
 1. 确认这些 SIGKILL 是否来自 memorystatus/jetsam（而不是 launchd 的正常回收）；
 2. 若是，想办法提供 jetsam 属性（放到 SystemOS 对应路径），或找一个能放宽限制的启动参数。
+
+## 第 122 轮：lsd 被杀的"凶手"锁定到 datamigrator
+
+### 时间线（行号）
+
+```
+16818  M175 exit: pid=243 name=com.apple.datamigrator raw=0x0 exited=1 status=0 signal=0
+16840  M175 exit: pid=135 name=lsd                  raw=0x9 exited=0 status=0 signal=9
+```
+
+**datamigrator 退出后仅 22 行，lsd 就被 SIGKILL。**
+
+其它 SIGKILL 出现在很晚的位置（24,961、45,472 行），是 UARPUpdaterService / maild 的正常闲置回收，
+与 lsd 无关。
+
+### 结论
+
+`com.apple.datamigrator`（数据迁移器）在收尾阶段杀掉了 lsd。
+lsd 此时持有 8 个 UI 进程所需的锁 → 这些进程永久挂起 → 屏幕不再重绘。
+
+### 为什么 datamigrator 每次启动都跑
+
+它本应"首次开机迁移一次"就把标记写下来、以后不再运行。
+现在它每次启动都执行并杀掉 lsd，说明**迁移完成的标记没有落盘**（或没被读到），
+于是每次开机重复同一场杀进程 → UI 永远起不来。
+
+### 下一步（明确）
+
+1. 找到 datamigrator 的完成标记路径（通常在 Data 卷的 `/private/var/db/` 下）；
+2. 确认它为什么没写成功（可能与我们 Data 卷的挂载方式/权限有关）；
+3. 或直接让这个 launchd job 不再运行（改 SystemOS 里的 plist）。
+
+这三条任一走通，UI 就不必再经历"lsd 被杀 → 死锁"。
