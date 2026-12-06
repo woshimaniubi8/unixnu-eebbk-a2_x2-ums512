@@ -1814,3 +1814,24 @@ WiFi 驱动的同步请求（`wifi-net request`）持有锁或屏蔽抢占约 20
 2. 或在内核里记录 204 ms 期间的持锁者（需要更细的探针）。
 
 现有代码只有 `bbk-wcn-fast-clock`，没有禁用开关，所以这一条本轮无法用纯 payload 验证。
+
+### 204 ms 窗口内没有 eMMC 活动
+
+frame 5（第 7377 行）到 frame 6（第 7382 行）之间只有 **5 行日志**：
+
+```
+wifi-net: request 136: type 383 set len 4104 val 0 -> 102
+M175 exit: pid=113 name=xpcproxy raw=0x0 exited=1 status=0 signal=0
+```
+（其余为 frame5 自身的 copy/transfer 行）
+
+**这 5 行里没有任何 `cmd18` / `emmc` / `slowlock` 记录。**
+
+### 推论
+
+- 如果是块设备 I/O 阻塞，这 204 ms 里必然出现 `cmd18 lock acquired` 之类的行；
+- 实际没有 → 阻塞点不在 eMMC；
+- 最后一条日志是 WiFi 配置请求，之后日志静默 204 ms，再出现 frame 6 的 `cache_us=204548`。
+
+所以 204 ms 停顿最可能由 **WiFi 驱动的同步请求**造成（持锁或屏蔽抢占），
+而不是块设备、不是显示驱动本身。
