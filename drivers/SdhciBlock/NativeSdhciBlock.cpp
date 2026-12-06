@@ -742,7 +742,7 @@ namespace {
 // One-slot read-ahead: the file system asks for 4 KB at a time and every
 // command costs about 300 us of controller time, so a boot spends minutes in
 // command overhead.  A 256 KB window turns most of those into memory copies.
-constexpr uint32_t kReadAheadBlocks = 64;
+constexpr uint32_t kReadAheadBlocks = 512;
 uint8_t gReadAhead[kReadAheadBlocks * kBlockBytes];
 uint64_t gReadAheadStart;
 uint32_t gReadAheadBlocks;
