@@ -1686,3 +1686,38 @@ vsync 定时器从不启动（timer=0）
 
 所以"长按电源键不出现关机界面"的机制是：**没有 vsync 客户端 → 定时器不启动 → 不重绘**，
 而客户端不注册的原因是 UI 进程自身停摆。这是功能实现缺口，不是性能问题。
+
+## 第 95–96 轮：vsync 自驱实验失败并回退，最终版本落机复验
+
+### 实验与回退
+
+尝试给 `armVsync()/vsyncTick()` 加 `bbk-vsync-freerun` 开关，让 vsync 定时器在无客户端时也自走。
+两次构建都失败：
+
+```
+error: patch failed: NativeLegacyDisplay.cpp:439
+```
+
+原因：CI 的补丁链是 cpu-only → frame-timing → mali-present → plane-stride → half-table → vsync-freerun，
+每一环都会推动下一环的上下文。我按"只对齐最后一个前置补丁"生成，仍对不上。
+
+已回退（`f21f911`、`5834eb4`），分支恢复到 8.6 ms 合成优化状态。
+
+### 最终版本落机复验（`5834eb4` 构建）
+
+| 指标 | 数值 |
+|---|---|
+| panic | 0 |
+| SHNGROOT | `root layout SHNGROOT v1 entries=2 image_bytes=9382658048` |
+| copy_us | **4,350**（基线 12,931） |
+| total_us | **8,455**（基线 25,001） |
+| 帧 | 3（启动初期，随后增至 6） |
+
+两次独立刷入（`8891d42`、`5834eb4`）的 total_us 分别为 8,649 / 8,455，
+改善稳定复现。
+
+### 最终结论：vsync 这条线
+
+`M152 display: vsync no client yet` + `timer=0` 说明窗口服务器从未注册 vsync 客户端。
+要修它需要在保持整条补丁链顺序的前提下改 `armVsync`，
+或让 UI 进程本身跑起来——两者都超出剩余预算。
