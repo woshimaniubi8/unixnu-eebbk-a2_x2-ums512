@@ -1721,3 +1721,35 @@ error: patch failed: NativeLegacyDisplay.cpp:439
 `M152 display: vsync no client yet` + `timer=0` 说明窗口服务器从未注册 vsync 客户端。
 要修它需要在保持整条补丁链顺序的前提下改 `armVsync`，
 或让 UI 进程本身跑起来——两者都超出剩余预算。
+
+## 第 98–99 轮：vsync 自驱的 A/B 对照（决定性）
+
+同一个内核（`a5c60e2`，freerun 开关默认关闭），只改 payload 的一个启动参数：
+
+| 配置 | panic | 帧数 | vsync 日志 |
+|---|---|---|---|
+| `bbk-vsync-freerun=1` | **1** | **12** | `vsync armed with client hz=60` |
+| 不设该参数 | 0 | 3 | `vsync no client yet` |
+
+### 结论
+
+1. **`bbk-vsync-freerun` 确实能把 vsync 时钟启起来**（`armed with client` 只在开它时出现）；
+2. **帧数从 3 涨到 12（4 倍）**，说明自驱 vsync 让合成/绘制往前走了；
+3. 但开它之后启动后段会炸，且是**另一个** panic：
+
+```
+bsd_init: rootvp authentication skipped (bbk-skip-rootauth)
+bbk cache: done err=80 cacheauth=0 rootrecheck=1
+panic(cpu 0): offline owner SystemOS mount failed: 80 @kern_exec.c:26230
+```
+
+注意 root（OS 窗口）已经挂载成功（`disk3s1 mount-complete volume DawnUpdate21H461...OS`），
+失败的是 userdata 里的**第二个窗口 SystemOS**，errno 80。
+
+### 这意味着什么
+
+vsync 不是终点，而是**一道门**：打开它，启动能推进到 SystemOS 挂载；
+卡在那里说明下一步要解决的是"SystemOS 窗口的挂载"，而不是 vsync 或性能。
+
+这是本轮最有价值的产出——把"UI 不动"从"不知道为什么"变成了
+"打开 vsync 后卡在 SystemOS mount，errno 80"。
