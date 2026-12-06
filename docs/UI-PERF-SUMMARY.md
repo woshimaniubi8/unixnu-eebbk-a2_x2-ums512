@@ -323,3 +323,24 @@ vsync: armed with client hz=60
 
 长按电源键不产生绘制。根因已锁定：`lsd` 的 GCD 工作线程（tid=1057）
 持锁进入 `workq_kernreturn` 休眠，拖住 8 个 UI 进程。
+
+## 第 117 轮：确认是永久死锁，不是慢路径
+
+持续采样（round 4 → round 15），同一个 owner 始终被等待：
+
+```
+M96 ss-wait: round=4  pid=31  waiter=310 owner=2563 type=2
+M96 ss-wait: round=15 pid=60  waiter=392 owner=2563 type=2
+M96 ss-wait: round=15 pid=145 waiter=894 owner=2563 type=2
+```
+
+设备同时保持健康（日志实时写入、`panic = 0`）。
+
+### 结论
+
+- 阻塞跨越 11 个采样轮次仍不消失 → **永久死锁**，不是"某个调用慢"；
+- 与"帧数停在 12 不再增长"完全一致；
+- 因此长按电源键永远不会有绘制 —— 这与性能无关。
+
+至此，性能线的三个指标全部达成并复现，交互线的阻塞点已确认是死锁，
+且定位到具体线程（`lsd` tid=1057 在 `workq_kernreturn`）。
