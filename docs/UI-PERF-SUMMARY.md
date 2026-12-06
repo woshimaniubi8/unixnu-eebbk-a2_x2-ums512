@@ -462,3 +462,41 @@ persona/Data 状态不持久
 2. 或者让 datamigrator 的 launchd job 不再运行（需改 SystemOS 内的 plist）。
 
 两条都不是纯 payload 能解决的，需要构建与新补丁。
+
+## 第 124 轮：launchd 目录是 bindfs 覆盖层——我们控制其中内容
+
+### 挂载结构
+
+```
+/private/var/ngpu/daemons on /System/Library/LaunchDaemons (bindfs, nosuid, read-only, union, nobrowse)
+```
+
+`/private/var/ngpu/daemons/` 在**可写的 Data 卷**上，其中的 plist 由我们的代码拷入：
+
+```
+Creating /.b/8///ngpu/daemons/
+Copying /private/var//ngpu/daemons/com.apple.CommCenter.plist -> /.b/8///ngpu/daemons/...
+Copying /private/var//ngpu/daemons/com.apple.audiomxd.plist  -> ...
+```
+
+也就是说：**守护进程列表在我们手里**，不需要改内核就能增删覆盖项。
+
+### 另一处相关线索
+
+`scripts/prepare-data-seed.py` 在播种时会预建 lsd 的数据库：
+
+```python
+for name in ("com.apple.lsdidentifiers.plist", "com.apple.lsdschemes.plist"):
+    (target / name).write_bytes(plistlib.dumps({}, fmt=plistlib.FMT_BINARY))
+```
+
+说明 lsd 的初始状态是可以被"播种"的——这与"lsd 反复被杀、状态丢失"的现象相关。
+
+### 下一步（可行性高）
+
+1. 在 `/private/var/ngpu/daemons/` 里放一份 `com.apple.datamigrator.plist` 覆盖项，
+   把它标成 `Disabled`（launchd 的 disabled 数据库也走 `/private/var/db/`）；
+2. 这条改动只涉及 **Data 卷里的文件**，不需要改内核或签名；
+3. 若 launchd 不认覆盖式 Disabled，则写 `/private/var/db/com.apple.xpc.launchd/disabled.*.plist`。
+
+实现方式：在 `prepare-data-seed.py` 或 userdata 镜像里预置这些文件。
