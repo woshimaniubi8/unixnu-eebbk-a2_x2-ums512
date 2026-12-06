@@ -1,0 +1,33 @@
+--- a/NativeHalfCodes.h
++++ b/NativeHalfCodes.h
+@@ -43,12 +43,28 @@
+     0x3b8c,0x3b94,0x3b9c,0x3ba4,0x3bac,0x3bb4,0x3bbc,0x3bc4,0x3bcc,0x3bd4,0x3bdc,0x3be4,0x3bec,0x3bf4,0x3bfc,
+ };
+ // The code of one 16-bit half pattern: negatives and NaNs 0, values of 1.0 and above (and +infinity) 255.
+-inline uint8_t code(uint16_t bits,bool encoded) {
++// The binary search above costs eight dependent steps per channel, which is
++// most of the per-frame present time on this board. Resolve the whole 16-bit
++// space at compile time instead and index it in one load.
++constexpr uint8_t codeAt(uint16_t bits,bool encoded) {
+     if(bits&0x8000)return 0;
+     if(bits>=0x7c00)return bits==0x7c00?255:0;
+     const uint16_t *thresholds=encoded?kEncoded:kLinear;
+-    unsigned lo=0,hi=255;   // the number of thresholds at or below bits
++    unsigned lo=0,hi=255;
+     while(lo<hi){const unsigned mid=(lo+hi)/2;if(bits>=thresholds[mid])lo=mid+1;else hi=mid;}
+     return uint8_t(lo);
+ }
++struct CodeTables { uint8_t linear[65536]; uint8_t encoded[65536]; };
++constexpr CodeTables buildCodeTables() {
++    CodeTables tables{};
++    for(unsigned i=0;i<65536;++i) {
++        tables.linear[i]=codeAt(uint16_t(i),false);
++        tables.encoded[i]=codeAt(uint16_t(i),true);
++    }
++    return tables;
++}
++inline constexpr CodeTables kCodeTables=buildCodeTables();
++inline uint8_t code(uint16_t bits,bool encoded) {
++    return encoded?kCodeTables.encoded[bits]:kCodeTables.linear[bits];
++}
+ }  // namespace native_half
