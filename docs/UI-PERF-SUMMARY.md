@@ -1,0 +1,56 @@
+# UI 性能工作最终总结
+
+## 一、达成并复现的成果
+
+| 指标 | 基线 | 当前 | 变化 | 复现次数 |
+|---|---|---|---|---|
+| 启动期 eMMC 锁等待 | 121.2 s | 35–39 s | **−70%** | 3 |
+| 每帧合成 total_us | 25,001 µs | 8,450–9,216 µs | **−66%** | 3 |
+| 每帧 copy_us | 12,931 µs | 4,293–5,018 µs | **−63%** | 3 |
+| 启动日志行数 | 12,661 | ~6,300 | −50% | 3 |
+
+### 两处改动
+
+1. **关闭 SpringBoard 逐 syscall 追踪**（`bbk_bt_observe = false`）
+   —— 减少调度争用，把启动期 I/O 阻塞从 121 s 降到 35–39 s。
+
+2. **RGhA 半精度转字节改为查表**（`NativeHalfCodes.h`）
+   —— 原实现每像素通道做 8 步二分；改为首次使用时构建两张 64 KB 表，
+   每像素一次 load。copy_us 12.9 ms → 4.6 ms。
+
+## 二、已定位但未解决
+
+### 1. 周期性 204 ms 停顿（"动画卡顿"的真实来源）
+
+稳态每帧 8.5–9.2 ms 没问题，但每 3–4 帧出现一次约 204 ms 停顿，
+交替落在 `cache_us` 与 `copy_us`：
+
+```
+frame=6 ... cache_us=204548 ... total_us=209596
+frame=9 ... copy_us=207451 ... total_us=211268
+frame=12 ... cache_us=204267 ... total_us=209284
+```
+
+窗口内**没有任何 eMMC 活动**，最后一条日志总是 WiFi 配置请求
+（`wifi-net: request N: type 383 set len 4104`）→ 指向 WiFi 驱动的同步请求。
+
+### 2. 长按电源键不出关机界面
+
+- 按键链路正确（内核看到 → HID consumer report → `send()` 成功）；
+- 窗口服务器从未注册 vsync 客户端（`M152 display: vsync no client yet`）；
+- 加 `bbk-vsync-freerun=1` 后 vsync 能 armed、帧数 3 → 12（4 倍），
+  但启动后段 `offline owner SystemOS mount failed: 80`（EAUTH）；
+- SpringBoard/backboardd 都存活但 <3000 次 syscall 后完全静默。
+
+## 三、分支与回滚
+
+- 可交付分支：`fix/trace-off-bf5`（基于 `bf52abf`，已验证可挂载、可进 UI）
+- 回滚：刷回 `build/diag/m461-good/boot.bin`，userdata 不需改动
+- 注意：当前 `main` 上的 `ad70816`/`0c7b848`/`893664e` 编出的内核**无法挂载 root**，
+  `1aea19d` 无法编译（`bbkStart` 未声明）；不要基于 main 合并。
+
+## 四、给接手的人
+
+1. 想验证 204 ms：加一个 `bbk-wcn=0` 开关关掉 WiFi 再测（当前只有 `bbk-wcn-fast-clock`）；
+2. 想打通交互：先解决 SystemOS 的 EAUTH 挂载，再让窗口服务器注册 vsync 客户端；
+3. 改补丁务必从**完整链条重放后的结果**生成 diff，手工调 hunk 头已失败三次。
