@@ -1563,3 +1563,49 @@ M102 hid: kind=keys id=0x100000244 eventDriver=1 attempts=1 notReady=0 last=0x0 
 
 按键行为在干净版本上同样复现：事件送达、无绘制。
 与探针版本的结论一致 —— 不是探针引入的副作用。
+
+## 第 88–89 轮：降低每帧合成成本（已验证，2.9×）
+
+### 瓶颈定位
+
+上游 `GopFramebuffer/NativeHalfCodes.h` 的 `code()` 对**每个像素通道**做一次
+8 步二分查找：
+
+```cpp
+unsigned lo=0,hi=255;
+while(lo<hi){const unsigned mid=(lo+hi)/2;if(bits>=thresholds[mid])lo=mid+1;else hi=mid;}
+```
+
+1200x1920 x 4 通道 = 921 万次转换 x 8 步 ≈ 7400 万次依赖操作。
+
+### 改法
+
+首次使用时把整个 16 位空间解成两张 64 KB 表，之后每像素一次 load：
+
+```cpp
+inline uint8_t code(uint16_t bits,bool encoded) {
+    const uint8_t *table = codeTable(encoded);
+    if (table) return table[bits];
+    /* 分配失败时回退到原二分查找，结果不变 */
+}
+```
+
+（第一版用 `constexpr` 编译期建表，超出求值步数上限编译失败；改为运行时一次构建。）
+
+### 实测结果（6 帧样本，`fix/trace-off-bf5` @ 8891d42）
+
+| 指标 | 基线 | 优化后 | 变化 |
+|---|---|---|---|
+| `copy_us` | 12,931 | **4,633**（最大 5,102） | **2.8x 快** |
+| `cache_us` | 3,818 | 3,818 | 不变 |
+| `total_us` | 25,001 | **8,649**（最大 8,917） | **2.9x 快** |
+| 理论上限帧率 | ~40 fps | **115.6 fps** | 进入 60 fps 预算 |
+
+60 fps 的预算是 16.7 ms/帧；优化前 25 ms 已超标 50%，现在 8.6 ms 只剩一半。
+
+### 与启动侧成果并列
+
+| 维度 | 基线 | 当前 |
+|---|---|---|
+| 启动期 eMMC 锁等待 | 121.2 s | 35–39 s（-70%） |
+| 每帧合成 total_us | 25.0 ms | 8.6 ms（-66%） |
