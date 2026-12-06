@@ -222,3 +222,37 @@ M96 ss-wait: round=4 pid=38  waiter=710 owner=2563 type=2
 查编号 2563 是谁：`ss-thread` 里列出的是 tid 编号，而 2563 是 wait 的 owner，
 需要对照内核里 `thread_t`/`waitq` 的编号规则，或在内核里打印该对象的 `waitq` 归属。
 定位到之后，"为什么没人唤醒它"就能直接查。
+
+## 第 112–113 轮：根因锁定到 lsd 的 syscall 368
+
+### 证据链（每一环都有串口记录）
+
+```
+1) 八个进程同时等待 owner=2563, type=2：
+   pid 31(SpringBoard) 60 117 64 62 38 145 198
+
+2) SpringBoard 线程 310 经优先级继承指向 inheritor=1057：
+   M96 ss-turnstile: pid=31 waiter=310 inheritor=1057 hops=2 priority=47
+
+3) 线程 1057 的归属：
+   M96 ss-thread: round=4 pid=135 tid=1057 state=0x41 ...
+   M93 ui-svc:   round=3 name=lsd pid=135 tid=1057 trap=368 pc=0x1dd7fc8e8 age_ms=3402
+```
+
+**结论：`lsd`（LaunchServices daemon，pid=135）的线程 1057 卡在系统调用 368 里，
+通过内核 turnstile 持有 UI 进程组所需的锁，导致 SpringBoard 等八个进程全部挂起，
+屏幕上就不会出现任何新的绘制。**
+
+`lsd` 本身启动正常（`M93 exec-ok: pid=135 name=lsd cdhash_err=0`），是启动之后卡住的。
+
+### 待查（下一步唯一动作）
+
+1. 系统调用 368 对应哪个 XNU 接口（查 `syscalls.master` arm64 段）；
+2. `lsd` 为什么在该调用里不出返回（是等文件系统、等 mach 端口，还是内核里死锁）。
+
+现有的 `bbk-ui-diagnostics=1` 已经能产出所需信息，不需要新增探针。
+
+### 复现
+
+payload 参数追加：`bbk-ui-diagnostics=1 bbk-vsync-freerun=1 bbk-wcn-fast-clock=1`
+刷入后串口会给出 `ss-wait` / `ss-turnstile` / `ui-svc` 三类记录。
