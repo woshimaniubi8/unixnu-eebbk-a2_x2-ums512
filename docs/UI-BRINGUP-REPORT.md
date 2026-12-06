@@ -1464,3 +1464,34 @@ BootROM → FDL → splloader → U-Boot → cboot → BootShim → EDK2 → Uni
 | 内核补丁 | `patches/xnu/bbk-a2-ignore-umd-panic.patch` 等 |
 | kerystore 门槛 | `drivers/A2KeyStoreState/A2KeyStoreState.cpp` |
 | 镜像工具链 | `build/diag/mac_*.py`（加卷、改名、重建、清单校验） |
+
+## 第 72–73 轮：关闭 syscall 追踪的实测收益
+
+| 指标 | 基线（m461） | 新构建（bf52abf + 关追踪） |
+|---|---|---|
+| 启动期日志行数 | 12,661 | 7,008（−45%） |
+| eMMC 锁等待次数 | 522 | 430 |
+| **锁等待合计** | **121.2 s** | **50.9 s（−58%）** |
+| 单次最长 | 2.1 s | 2.09 s |
+| panic | 0 | 0 |
+
+结论：关闭 SpringBoard 逐 syscall 追踪，通过减少调度争用，把启动期 I/O 阻塞从 121 秒降到 51 秒。
+
+## 第 73 轮：交互侧仍无改善
+
+按键事件确实送达（`bbk input: keys mask=0x2`），但按下后 **120 秒内没有任何新帧**：
+
+```
+按前 frame=3 → 8s/16s/…/120s 全部 frame=3
+```
+
+日志显示系统仍在正常工作（wifi-net 请求、进程创建），只是 SpringBoard 从不绘制关机界面。
+这与之前定位的 `LoadAllUserSessions failed` / 缺少用户会话层一致——
+**交互延迟的根因不是 I/O、不是显示、不是 GPU，而是会话层缺失导致 SpringBoard 走超时路径**。
+
+## 当前可交付的状态
+
+- 内核：`fix/trace-off-bf5`（基于 bf52abf，已验证可挂载、可进 UI）
+- 启动期 I/O 等待：121.2 s → 50.9 s
+- 每帧成本：约 9–25 ms（取决于帧内容）
+- 未解决：按键后关机界面不出现（会话层缺失）
