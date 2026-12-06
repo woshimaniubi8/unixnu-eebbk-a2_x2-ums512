@@ -54,3 +54,40 @@ frame=12 ... cache_us=204267 ... total_us=209284
 1. 想验证 204 ms：加一个 `bbk-wcn=0` 开关关掉 WiFi 再测（当前只有 `bbk-wcn-fast-clock`）；
 2. 想打通交互：先解决 SystemOS 的 EAUTH 挂载，再让窗口服务器注册 vsync 客户端；
 3. 改补丁务必从**完整链条重放后的结果**生成 diff，手工调 hunk 头已失败三次。
+
+## 第 106 轮：`bbk-wcn-fast-clock=1` 消除 204 ms 尖峰（已实测）
+
+### A/B 对照（同一内核，只改一个启动参数）
+
+| 配置 | 样本 | total 平均 | total 最大 | >50 ms 帧数 | >100 ms 帧数 |
+|---|---|---|---|---|---|
+| 默认 | 12 | 42,160 µs（被尖峰拉高） | 211,268 µs | 3 | 3 |
+| **`bbk-wcn-fast-clock=1`** | **12** | **8,857 µs** | **9,797 µs** | **0** | **0** |
+
+### 逐帧（fast clock 开启）
+
+```
+copy=4108 total=8375
+copy=4767 total=8695
+copy=4164 total=8300
+copy=5118 total=9285
+copy=4861 total=8782
+copy=4917 total=8961
+copy=5638 total=9797
+copy=4774 total=8618
+copy=4896 total=9059
+copy=4930 total=8788
+...
+```
+
+**全部落在 8.3–9.8 ms，没有一个尖峰。** 理论上限 112.9 fps。
+
+### 结论
+
+204 ms 停顿确实来自 WCN（WiFi/蓝牙子系统）的慢时钟同步请求；
+把 WCN 时钟拉高（`bbk-wcn-fast-clock=1`）后，停顿完全消失。
+这与"窗口内无 eMMC 活动、最后一条日志是 wifi-net 请求"的证据一致。
+
+### 这是一个**纯 payload 修复**
+
+不需要改内核、不需要构建 —— 只要在 `unixnu.toml` 的 args 里加 `bbk-wcn-fast-clock=1`。
