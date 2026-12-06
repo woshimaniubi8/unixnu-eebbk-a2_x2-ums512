@@ -192,3 +192,33 @@ idx=7  pc=0x19c9ce464
 ### 复现命令
 
 payload 参数加 `bbk-ui-diagnostics=1`，刷入后串口即可抓到上述记录。
+
+### `owner=2563` 被六个进程同时等待
+
+```
+M96 ss-wait: round=4 pid=31  waiter=310 owner=2563 type=2
+M96 ss-wait: round=4 pid=60  waiter=392 owner=2563 type=2
+M96 ss-wait: round=4 pid=117 waiter=551 owner=2563 type=2
+M96 ss-wait: round=4 pid=64  waiter=552 owner=2563 type=2
+M96 ss-wait: round=4 pid=62  waiter=674 owner=2563 type=2
+M96 ss-wait: round=4 pid=38  waiter=710 owner=2563 type=2
+```
+
+六个进程（含 SpringBoard pid=31）**同时**阻塞在同一个 owner 上，type 一致。
+
+### 结论（这是本轮最关键的一条）
+
+问题不是"SpringBoard 自己的栈里卡住"，而是 **整个 UI 进程组都在等同一个共享对象**。
+也就是说：某个内核侧/服务侧的对象（编号 2563）从未被唤醒或释放，
+凡是需要它的进程全部挂起。
+
+这解释了之前所有现象：
+- 帧数停在固定值（没有进程能推进绘制）；
+- 按键事件送达但无人消费；
+- 各进程 syscall 数在启动后迅速归零（不是忙等，是阻塞）。
+
+### 下一步（明确）
+
+查编号 2563 是谁：`ss-thread` 里列出的是 tid 编号，而 2563 是 wait 的 owner，
+需要对照内核里 `thread_t`/`waitq` 的编号规则，或在内核里打印该对象的 `waitq` 归属。
+定位到之后，"为什么没人唤醒它"就能直接查。
