@@ -1632,3 +1632,57 @@ inline uint8_t code(uint16_t bits,bool encoded) {
 
 因此"动画不卡顿"这一项：**每帧成本已从 25 ms 降到 8.6 ms（低于 60 fps 的 16.7 ms 预算）**，
 但由于 UI 本身不产生动画，无法在玻璃上做观感验证。
+
+## 第 92 轮：vsync 从未启动——UI 静止的直接机制
+
+串口里的关键三行：
+
+```
+M152 display: vsync start hz=60 primary=1 mapping=1 timer=0
+M152 display: vsync no client yet
+M152 ui: deep diagnostics off (enable with bbk-ui-diagnostics=1)
+```
+
+对照驱动实现（`patches/unixnu/gop-bbk-vsync-arm-trace.patch`）：
+
+```cpp
+void armVsync() {
+    if(!vsyncTimer || vsyncArmed)return;
+    if(!vsyncWanted()) {           // 没有任何客户端注册 selector 72
+        IOLog("M152 display: vsync no client yet\n");
+        return;                    // ← 定时器永远不被唤醒
+    }
+    vsyncArmed=true; vsyncNext=mach_absolute_time()+vsyncInterval;
+    vsyncTimer->wakeAtTime(vsyncNext);
+}
+```
+
+### 因果链
+
+```
+窗口服务器（backboardd/SkyLight）未注册 vsync 客户端
+        ↓
+armVsync() 提前返回，"no client yet"
+        ↓
+vsync 定时器从不启动（timer=0）
+        ↓
+合成器收不到垂直同步回调 → 不重绘
+        ↓
+帧数停在 6，长按电源键也不会有任何绘制
+```
+
+这与前面测到的"SpringBoard 全生命周期 <3000 次 syscall、之后零活动"完全吻合：
+**UI 进程停在 mach 等待，从未走到注册 vsync 这一步。**
+
+### 结论
+
+| 层 | 状态 |
+|---|---|
+| 输入（按键→HID 报告） | ✅ 正确 |
+| 显示（帧缓冲→面板） | ✅ 正确，单帧 8.6 ms |
+| GPU | ✅ 正常 |
+| **vsync 客户端注册** | ❌ 从未发生 |
+| **UI 进程事件循环** | ❌ 停摆 |
+
+所以"长按电源键不出现关机界面"的机制是：**没有 vsync 客户端 → 定时器不启动 → 不重绘**，
+而客户端不注册的原因是 UI 进程自身停摆。这是功能实现缺口，不是性能问题。
