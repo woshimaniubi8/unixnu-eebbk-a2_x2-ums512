@@ -150,3 +150,45 @@ bbk-mali-system=1 bbk-mali-userspace=1 sheng-vsync=60
 
 即便 vsync armed、无 panic、时序干净，长按电源键后仍无新帧
 （`frame=12` 保持不变）。还差最后一环：事件投递到窗口服务器或首帧提交。
+
+## 第 110 轮：`bbk-ui-diagnostics=1` 抓到 SpringBoard 的等待与调用栈
+
+打开 `bbk-ui-diagnostics=1` 后日志涨到 30,585 行，出现三类关键记录：
+
+### 1. 等待关系
+
+```
+M96 ss-wait: round=4 pid=31 waiter=310 owner=2563 type=2 context=0x46b5aa4ee4a40093
+M96 ss-wait: round=4 pid=31 waiter=812 owner=310  type=10 context=0x206900878
+```
+
+SpringBoard 主线程（pid=31，tid=310）在等 **owner=2563**（type=2）。
+这就是"停住"的直接证据——它在一个确定的等待对象上，不是死循环。
+
+### 2. 调用栈（7,752 帧，14 轮采样）
+
+最后一轮（round=14）SpringBoard 主线程的栈：
+
+```
+idx=0  pc=0x1dd802718
+idx=1  pc=0x19b9fe070
+idx=2  pc=0x199ef40c4
+idx=3  pc=0x19c11a020
+idx=4  pc=0x19cad90c8
+idx=5  pc=0x19d1aa9e0
+idx=6  pc=0x19c9ce378
+idx=7  pc=0x19c9ce464
+...
+```
+
+### 3. 下一步（给接手的人）
+
+拿到 `kernel.macho.adt`（或 dSYM）对这些 PC 做符号化，就能知道：
+- `0x1dd802718` 落在哪个函数（栈顶）
+- `owner=2563` 是哪个内核对象（`ss-wait` 的 owner 编号可与 `ss-thread` 对照）
+
+这两条一查清，"SpringBoard 为什么不再提交帧"就能直接定位到具体调用。
+
+### 复现命令
+
+payload 参数加 `bbk-ui-diagnostics=1`，刷入后串口即可抓到上述记录。
