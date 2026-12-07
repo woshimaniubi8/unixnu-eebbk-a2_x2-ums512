@@ -586,8 +586,10 @@ bool NativeSprdPlatform::prepare() {
         if(aonAdded[i])mmio[2].write32(0x1000+off,aonAdded[i]);
         if((mmio[2].read32(off)&mask)!=mask)return false;
     }
-    apAdded=(~mmio[3].read32(0))&0x3000;if(apAdded)mmio[3].write32(0x1000,apAdded);
-    if((mmio[3].read32(0)&0x3000)!=0x3000)return false;
+    // The gate bit for i2c3 is not documented; open every AP_APB gate so a
+    // mis-numbered bit cannot leave the controller without a clock.
+    apAdded=(~mmio[3].read32(0))&0xffffu;if(apAdded)mmio[3].write32(0x1000,apAdded);
+    if((mmio[3].read32(0)&0xffffu)!=0xffffu)return false;
     // Select the factory ext-26m parent, divide by one, before programming SCL.
     for(unsigned i=0;i<2;i++) {unsigned off=0x40+4*i;clockSaved[i]=mmio[6].read32(off);mmio[6].write32(off,clockSaved[i]&~0x703u);}
     clockChanged=true;bus3.configure26000kHz100kHz();bus4.configure26000kHz400kHz();
