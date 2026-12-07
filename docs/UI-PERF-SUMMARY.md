@@ -711,3 +711,45 @@ TCC（隐私权限）策略层有系统性问题。
 前几轮我把 AKS selector 8 当成"最后一环"，现在证据表明它失败后 SpringBoard 照常工作。
 真正的"不提交首帧"原因还没找到——但已经把范围缩小到：
 **SpringBoard 活着、能调内核、能拿到部分成功结果，却没有走到提交帧。**
+
+## 第 138 轮：不是死锁——两个 UI 进程都在正常等事件
+
+### SpringBoard (pid=30)
+
+```
+SpringBoard exec 次数 = 1      ← 没有崩溃重启
+SpringBoard 退出记录 = 0        ← 一直活着
+ui-svc trap 分布：
+  134 次 trap=361  bsdthread_terminate（线程正常退出）
+    9 次 trap=368  workq_kernreturn（工作线程空闲）
+```
+
+### backboardd (pid=65)
+
+```
+ui-svc trap 分布：
+  66 次 trap=361  bsdthread_terminate
+  26 次 trap=368  workq_kernreturn
+   6 次 trap=374  kevent_qos        ← 事件循环在跑
+```
+
+### 结论（重构认知）
+
+```
+SpringBoard 活着、单次 exec、无退出、线程正常退出
+backboardd 活着、在 kevent_qos 事件循环里等
+两者都不是死锁，而是在等事件
+```
+
+所以"长按电源键没反应"现在的准确描述是：
+**内核收到按键，但事件没有唤醒任何 UI 事件循环。**
+
+之前看到的 `ss-wait` 记录（pid=30 waiter=309 owner=7683）是线程级的瞬时争用，
+且 `inheritor` 在不同轮次会变（1018 → 1918），不是固定死锁。
+
+### 下一步方向（明确）
+
+问题从"死锁"变成"**输入事件路由**"：
+按键 → HID 报告（已发出）→ IOHIDEventSystem → 事件系统客户端（backboardd）→ 应用。
+
+需要在其中一环验证事件是否真的被投递。我们已有的 `M102 hid` / `M161` 追踪可以扩到这段。
