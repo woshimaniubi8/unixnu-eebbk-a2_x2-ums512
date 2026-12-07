@@ -1714,3 +1714,13 @@ exec 时 SIGKILL `com.apple.datamigrator` → `ss-wait` 归零
 回滚  build/diag/m461-good/boot.bin
 文档  docs/UI-PERF-SUMMARY.md（顶部快照 + 完整过程 + 交接步骤）
 ```
+
+## 当前设备运行工件（最终）
+
+```n文件:   build/diag/m527-scan/boot.bin
+大小:   36700160 字节
+sha256: FB1F6DA3015FE872E58C79014E5081CBD97332B210CAA85E3EB59636D3022D46
+```
+
+实测: lines=11,202  panic=0  帧=12  每帧平均 8,913 µs  最大 9,236 µs  >50ms=0
+
