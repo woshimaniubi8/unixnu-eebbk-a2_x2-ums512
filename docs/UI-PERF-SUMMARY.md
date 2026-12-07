@@ -580,3 +580,28 @@ SpringBoard 向 AKS（AppleKeyStore）发 selector 8，得到"不支持"。
 
 查 AKS selector 8 对应哪个操作、我们的实现里为什么返回 unsupported。
 这是从"死锁"推进到"具体 API 缺口"的实质进展。
+
+### AKS selector 8 的来源
+
+`drivers/A2KeyStoreState/A2KeyStoreState.cpp` 只负责**追踪**，不负责返回结果：
+
+```c
+extern "C" void native_aks_call(uint32_t selector, int32_t result)
+{
+    ... IOLog("M144 aks: pid=%d name=%s selector=%u result=0x%x count=%u\n", ...);
+}
+```
+
+真正的 `result`（`0xe00002c7` = kIOReturnUnsupported）来自内核里 AppleKeyStore 的实现，
+而那个实现**不在本仓库**（`native_aks_call` 的调用方在 UniXNU 基座里，我们这边编译不到）。
+
+所以"selector 8 返回 unsupported"要继续查，需要：
+1. 拿到基座里 AppleKeyStore 的 selector 分发表；
+2. 看 selector 8 是什么操作（AppleKeyStore 的 selector 8 通常是 `getCryptoVersion` 一类）；
+3. 补上实现或让它返回一个 SpringBoard 能接受的值。
+
+### 本轮结论
+
+- **死锁已解除**（掐掉 datamigrator 生效，`ss-wait` 归零）；
+- SpringBoard/lsd 都正常跑起来了；
+- 下一个阻塞点是 AKS 的一个未实现 selector，属于基座组件的功能补齐。
