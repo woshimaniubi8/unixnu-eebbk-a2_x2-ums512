@@ -31,6 +31,7 @@ public:
     }
     Result resetToAddress14() {
         if(owned)return Invalid;
+        busRecover();
         for(unsigned i=0;i<4;i++){savedPins[i]=pins.read32(pin[i]);savedGpio[i]=gpio.read32(bank+reg[i]);}
         owned=true;
         // func1 on I2C SDA3/SCL3, func4 on INT/RESET GPIO pads. Preserve
