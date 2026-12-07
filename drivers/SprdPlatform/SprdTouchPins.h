@@ -7,7 +7,7 @@ namespace SprdBus {
 template<class Pins,class Gpio> class TouchPins {
     Pins &pins;Gpio &gpio;uint32_t savedPins[4]={},savedGpio[4]={};bool owned=false;
     static constexpr unsigned pin[4]={0x2b8,0x2bc,0x2c0,0x2c4};
-    static constexpr unsigned bank=9*0x80,reg[4]={0,4,8,0x28};
+    static constexpr unsigned bank=4*0x80,reg[4]={0,4,8,0x28}; // GPIO144 INT / GPIO145 RESET live in bank 4.
     void bits(unsigned off,uint32_t mask,uint32_t value) {gpio.write32(bank+off,(gpio.read32(bank+off)&~mask)|(value&mask));}
     void output(unsigned mask,bool high) {
         bits(4,mask,mask);bits(8,mask,mask);bits(0x28,mask,0);bits(0,mask,high?mask:0);
@@ -26,11 +26,12 @@ public:
         pins.write32(0x2b4,(pins.read32(0x2b4)&~0x30u)|0x30u);
         for(unsigned i=0;i<4;i++)pins.write32(pin[i],(savedPins[i]&~0x30u)|(i<2?0x30u:0));
         for(unsigned i=0;i<4;i++)if((pins.read32(pin[i])&0x30)!=(i<2?0x30u:0u)){restore();return Protocol;}
-        output(2,false);pins.delay(20000);
+        // gt9xx: INT high while RESET rises selects address 0x14. GPIO144=INT (bit16), GPIO145=RESET (bit17).
+        output(1u<<16,true);output(1u<<17,false);pins.delay(20000);
         // gt9xx: INT high while RESET rises selects address0x14.
-        output(1,true);pins.delay(2000);output(2,true);pins.delay(6000);
-        output(1,false);pins.delay(50000);
-        bits(8,1,0);bits(0x28,1,1);
+        output(1u<<17,true);pins.delay(6000);
+        output(1u<<16,false);pins.delay(50000);
+        bits(8,1u<<16,0);bits(0x28,1u<<16,1u<<16);
         return Ok;
     }
     void restore() {
