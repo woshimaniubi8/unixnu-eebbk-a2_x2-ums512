@@ -773,6 +773,19 @@ void NativeSprdPlatform::identifyTouch() {
             }
             found[n]=0;
             IOLog("M147 touch: bus3 answering addresses: %s\n",found);
+            // bus3 reports an ACK for every address, bus4 does not, so the only
+            // trustworthy inventory of this bus comes from bus4.
+            char f4[64]={0}; unsigned n4=0;
+            for(uint8_t a=8;a<0x78;a++) {
+                uint8_t probe=0;
+                if(bus4.readRegister(a,0x0000,2,&probe,1)==Ok && n4<60) {
+                    f4[n4++]='0';f4[n4++]='x';
+                    const char *hex="0123456789abcdef";
+                    f4[n4++]=hex[(a>>4)&15];f4[n4++]=hex[a&15];f4[n4++]=' ';
+                }
+            }
+            f4[n4]=0;
+            IOLog("M147 touch: bus4 answering addresses: %s\n",f4);
         }
     }
     // bus3 answers every address it is asked about, while bus4 returns a real
