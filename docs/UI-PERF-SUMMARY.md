@@ -2049,3 +2049,50 @@ panic = 0
 | 触摸应答 | ❌ 仍 Timeout（总线 BUSY，SCL 被拉低） |
 | UI 性能 | ✅ 8.97 ms/帧，零尖峰，vsync armed |
 | panic | 0 |
+
+## 第 27–29 轮：供电轨确认 + 交接文档
+
+### 触摸供电已查明（原厂 DTS）
+
+```dts
+gt9xx@14 {
+    vdd_ana-supply = <0x27>;      // → LDO_VDD28
+};
+
+LDO_VDD28 {
+    regulator-name = "vdd28";
+    regulator-min-microvolt = <0x2ab980>;   // 2.8 V
+    regulator-max-microvolt = <0x2ab980>;
+    regulator-always-on;                     // PMIC 硬件常开
+    phandle = <0x27>;
+};
+```
+
+**触摸的 VDD_ANA 是 vdd28，PMIC 默认常开。** 软件侧既不需要也无法控制它。
+
+这把"面板没供电"从"软件可修"里彻底排除——
+如果没电，只能是**硬件上 2.8V 没送到**（座子/排线/PMIC 输出故障）。
+
+### 交接文档已就绪
+
+新增 `docs/TOUCH-HANDOFF.md`，包含：
+- 一句话结论
+- 三个已修复缺陷（附证据）
+- 8 项已排除的软件变量
+- 关键诊断数据（BUSY vs NACK 对照）
+- 原厂 DTS 原文（型号/地址/GPIO）
+- 硬件待办清单
+- 修好后如何验证（无需改代码，重启即自动探测 24 次）
+
+### 当前状态汇总
+
+| 项 | 状态 |
+|---|---|
+| UI 性能 | ✅ 8.89 ms/帧、零尖峰、vsync armed |
+| 启动 I/O | ✅ −70% |
+| UI 死锁 | ✅ 解除 |
+| I2C 基址 | ✅ 已修（0x70600000） |
+| 复位 GPIO | ✅ 已修（bank4/145/144） |
+| 复位门控 | ✅ 已修（无条件 + 24 次重试） |
+| 触摸供电 | ✅ 已查明（vdd28 常开） |
+| 触摸应答 | ❌ 总线 BUSY（SCL 被拉低） |
