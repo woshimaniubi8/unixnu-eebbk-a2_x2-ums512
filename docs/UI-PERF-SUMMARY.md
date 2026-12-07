@@ -917,3 +917,22 @@ GOOGLE/苹果开源 xnu 里 **不含 IOHIDEventService / IOHIDEventDriver**，
 2. 基座自己的仓库（`UniXNU/IOHID*`之类的子模块）——GitHub 上没找到对应目录。
 
 所以"补事件投递"这件事，目前没有任何可用的源码入口。
+
+## 交付工件（可直接刷入）
+
+`
+文件: build/diag/m506-nodm/boot.bin
+大小: 36700160 字节
+sha256: DACAD30090F75A756AB0DC061E74612E5CE9F1D33C613B4EA571FFC3DDD14356
+`
+
+对应内核分支 ix/trace-off-bf5（含 datamigrator 掐断、RGhA 查表、关 syscall 追踪、vsync freerun 开关）。
+
+刷入命令（只刷 boot，userdata 无需改动）：
+
+`
+spd_dump --wait 9999 exec_addr 0x3ee8 fdl fdl1-dl.bin 0x5500 fdl fdl2-dl.bin 0x9efffe00 \
+  exec write_part boot build/diag/m506-nodm/boot.bin reset
+`
+
+回滚：刷 uild/diag/m461-good/boot.bin（sha256 B5B621F6…）。
