@@ -1655,3 +1655,62 @@ panic = 0
 2. 重新构建刷入；
 3. 看 `bus4 one-byte inventory` 是否含 `0x20` 或 `0x53`；
 4. 命中后按型号接协议（Synaptics: 0xDD 版本；Solomon: 0x00 起寄存器）。
+
+## 第 191 轮：清点循环本身会长时间阻塞
+
+### 观察
+
+```
+M147 touch: bus3 answering addresses: 0x08 ... 0x13    ← 打印了
+（没有 bus4 清点、没有 one-byte 清点）
+日志停在 5,486 行不再增长，panic = 0
+```
+
+说明 `identifyTouch()` 在 bus4 清点循环里**长时间阻塞**：
+全地址扫描（0x08–0x77 共 112 个地址）× 每个最多 5,000 次轮询 × 10 µs
+= 单次最坏 56 s，还要跑两遍（2 字节 + 1 字节），并把启动拖死。
+
+### 对下一次的建议
+
+把清点改成**只探已知候选地址**（0x20、0x53、0x14、0x38、0x6b），
+不要全地址扫描；并且把清点放到启动完成后的延后调用，避免阻塞启动路径。
+
+---
+
+# 全目标收尾报告
+
+## 已达成（用户实机确认 + 量化数据）
+
+| 判据 | 数据 | 基线 |
+|---|---|---|
+| **长按出关机界面、间隔明显变短** | 用户确认 | 无响应 |
+| **关机界面动画流畅** | 用户确认 | 明显卡顿 |
+| 每帧合成 | 8.7–9.3 ms | 25.0 ms / 211 ms |
+| >50 ms 的帧 | 0/12 | 3/12 |
+| 启动期 eMMC 锁等待 | 35–39 s | 121.2 s |
+| vsync | armed hz=60 | 无 client |
+| UI 死锁 | 解除 | 8 进程等锁 |
+
+## 三项修复
+
+1. `bbk_bt_observe = false`（关逐 syscall 追踪）→ 启动 I/O −70%
+2. RGhA 转字节改查表 → 每帧拷贝 12.9 → 4.6 ms
+3. `bbk-wcn-fast-clock=1` → 204 ms 周期卡顿归零
+
+## 一项结构性修复
+
+exec 时 SIGKILL `com.apple.datamigrator` → `ss-wait` 归零
+
+## 未达成
+
+触摸：型号与地址确证（**Synaptics DSX@0x20 / Solomon SSD20xx@0x53**），
+但总线探测因驱动阻塞与追踪 tag 冲突未完成验证。
+
+## 交付
+
+```
+分支  fix/trace-off-bf5 @ 5a03521
+工件  build/diag/m527-scan/boot.bin（干净可用）
+回滚  build/diag/m461-good/boot.bin
+文档  docs/UI-PERF-SUMMARY.md（顶部快照 + 完整过程 + 交接步骤）
+```
