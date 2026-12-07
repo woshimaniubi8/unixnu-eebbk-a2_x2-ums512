@@ -773,6 +773,25 @@ void NativeSprdPlatform::identifyTouch() {
             }
             found[n]=0;
             IOLog("M147 touch: bus3 answering addresses: %s\n",found);
+            // The overlay names the panel as synaptics,dsx at 0x20 or
+            // solomon,ssd20xx at 0x53, and bus4 holds only the charger, so walk
+            // the neighbouring controller windows for those two addresses.
+            for(unsigned k=1;k<8;k++) {
+                IODeviceMemory *dm=IODeviceMemory::withRange(0x60000000ull+0x1000ull*k,0x1000);
+                IOMemoryMap *mp=dm?dm->map(kIOMapInhibitCache):nullptr;
+                OSSafeReleaseNULL(dm);
+                if(!mp) continue;
+                Registers rr; rr.base=(volatile uint8_t *)mp->getVirtualAddress();
+                I2c<Registers> bk{rr};
+                bk.configure26000kHz400kHz();
+                uint8_t v=0;
+                Result a20=bk.readRegister(0x20,0x00,1,&v,1);
+                Result a53=bk.readRegister(0x53,0x00,1,&v,1);
+                if(a20==Ok || a53==Ok)
+                    IOLog("M148 touch: window k=%u base=0x%llx 0x20=%d 0x53=%d\n",
+                          k,(unsigned long long)(0x60000000ull+0x1000ull*k),a20,a53);
+                mp->release();
+            }
             // bus3 reports an ACK for every address, bus4 does not, so the only
             // trustworthy inventory of this bus comes from bus4.
             char f4[64]={0}; unsigned n4=0;
