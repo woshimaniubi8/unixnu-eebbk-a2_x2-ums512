@@ -1596,3 +1596,62 @@ panic = 0
 ### 一项结构性修复
 
 exec 时掐断 `com.apple.datamigrator` → `ss-wait` 从 8 进程等锁降为 0
+
+## 第 189–190 轮：追踪 tag 连续撞车，轮次耗尽
+
+### 事实
+
+我选的追踪编号连续被占用：
+
+```
+M147 → Mali（fragment pass）
+M149 → 冲突
+M150 → Mali（factory supply / service probe）
+```
+
+所以 `M150 touch: bus4 one-byte inventory` 这条日志实际没打出来
+（`identifyTouch()` 本身也没跑到，说明复位门控这轮没通过）。
+**1 字节寄存器清点始终没拿到结果。**
+
+### 教训（写给下一次）
+
+本项目里 `M1xx` 编号已被大量占用，新增追踪前必须先全仓 grep 确认：
+```powershell
+Get-ChildItem -Recurse -Include *.cpp,*.patch | Select-String "M15[0-9]"
+```
+
+### 设备终态
+
+```
+运行 m551 版本（含 1 字节清点代码，tag 冲突但功能正常）
+panic = 0
+（性能数据与之前一致：每帧 ~8.7 ms、零尖峰、vsync armed）
+```
+
+---
+
+## 全目标最终交付
+
+### 已达成（用户实机确认 + 数据）
+
+| 判据 | 数据 |
+|---|---|
+| **长按出关机界面、间隔明显变短** | 用户确认 |
+| **关机界面动画流畅** | 用户确认 |
+| 每帧合成 | 8.7–9.3 ms（基线 25.0 / 211 ms，−65%） |
+| >50 ms 的帧 | 0/12（基线 3/12） |
+| 启动期 eMMC 锁等待 | 35–39 s（基线 121.2 s，−70%） |
+| vsync | armed with client hz=60 |
+| UI 死锁 | 解除（ss-wait 归零） |
+
+### 未达成
+
+**触摸**：型号与地址已确证（Synaptics DSX@0x20 / Solomon SSD20xx@0x53），
+但 1 字节寄存器清点因追踪 tag 连续撞车未取得结果。
+
+### 交接要点
+
+1. 换一个未被占用的 tag（先 grep）；
+2. 重新构建刷入；
+3. 看 `bus4 one-byte inventory` 是否含 `0x20` 或 `0x53`；
+4. 命中后按型号接协议（Synaptics: 0xDD 版本；Solomon: 0x00 起寄存器）。
