@@ -837,6 +837,7 @@ void NativeSprdPlatform::identifyTouch() {
     }
     goodixResult=r;
     IOLog("bbk touch: Goodix@14 status=%d id=%02x %02x %02x %02x version=%02x%02x\n",r,id[0],id[1],id[2],id[3],id[5],id[4]);
+    { uint8_t t20=0,t53=0; IOLog("M180 touch: bus4 0x20=%d 0x53=%d", bus4.readRegister(0x20,0,1,&t20,1), bus4.readRegister(0x53,0,1,&t53,1)); }
     if(r==Ok && numeric) {
         r=(useBus4?bus4:bus3).readRegister(0x14,0x8047,2,config,sizeof(config));
         goodixConfigResult=r;
