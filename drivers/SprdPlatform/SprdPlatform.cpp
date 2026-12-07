@@ -760,32 +760,6 @@ void NativeSprdPlatform::requirePollingPower() {
 }
 void NativeSprdPlatform::identifyTouch() {
     // Probe only the documented address; a full sweep blocks the boot path.
-    // Probe every AP I2C controller for the four documented touch addresses:
-    // the panel is on i2c3 in the vendor tree, but a different board variant
-    // may route it elsewhere and the pads there are already muxed.
-    {
-        static bool probed=false;
-        if(!probed) {
-            probed=true;
-            for(unsigned k=0;k<5;k++) {
-                IODeviceMemory *dm=IODeviceMemory::withRange(0x70300000ull+0x10000ull*k,0x1000);
-                IOMemoryMap *mp=dm?dm->map(kIOMapInhibitCache):nullptr;
-                OSSafeReleaseNULL(dm);
-                if(!mp) { IOLog("M109 touch: i2c%u map failed\n",k); continue; }
-                Registers rr; rr.base=(volatile uint8_t *)mp->getVirtualAddress();
-                I2c<Registers> bk{rr};
-                bk.configure26000kHz400kHz();
-                uint8_t v=0;
-                Result a14=bk.readRegister(0x14,0x8140,2,&v,1);
-                Result a38=bk.readRegister(0x38,0x00,1,&v,1);
-                Result a20=bk.readRegister(0x20,0x00,1,&v,1);
-                Result a53=bk.readRegister(0x53,0x00,1,&v,1);
-                IOLog("M109 touch: i2c%u base=0x%llx 0x14=%d 0x38=%d 0x20=%d 0x53=%d\n",
-                      k,(unsigned long long)(0x70300000ull+0x10000ull*k),a14,a38,a20,a53);
-                mp->release();
-            }
-        }
-    }
     uint8_t *id=goodixId,config[5]={};
     bool useBus4=false;
     Result r=bus3.readRegister(0x14,0x8140,2,id,sizeof(goodixId));
