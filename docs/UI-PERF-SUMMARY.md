@@ -1139,3 +1139,44 @@ lsd 被杀一次后**重启并稳定存活**（pid 120 → 244，之后正常服
 `M144 aks: name=lsd selector=0 count=64`）。
 所以它**不构成当前 UI 静默的解释**——UI 静默的直接原因是收不到输入事件，
 而输入事件的断点在闭源的 IOHID 投递链路上。
+
+## 第 169 轮：UI 可用反而挡住了刷机通道
+
+### 现象
+
+设备现在能正常进 UI 后，**`power + vol_down` 长按被 SpringBoard 消费**（我们的 `HomeChord`
+状态机会在 3–5 秒时把它合成 Home），bootloader 收不到组合键，因此进不了 FDL 下载模式：
+
+```
+spd_dump: Waiting for dl_diag connection (9999s)     ← 等不到
+--kick:   Waiting for boot_diag/cali_diag/dl_diag     ← 同样等不到
+强制断电 20s / 22s / 30s 后重试                        ← 无效
+```
+
+这是"功能变好带来的副作用"：之前 UI 是死的，组合键能直达 bootloader；现在 UI 活着，先被它吃掉。
+
+### 影响
+
+- 已构建好的**总线扫描版**（`eed39ba`，含 `M147 touch: bus3 answering addresses`）暂时刷不进去；
+- 但它已经推到分支，等设备能进 FDL 时一条命令即可刷入。
+
+### 需要你做一件事
+
+**把设备彻底关机**（不是待机）——例如关掉电源直到串口停止输出。
+之后我执行：
+
+```
+spd_dump --wait 9999 exec_addr 0x3ee8 fdl fdl1-dl.bin 0x5500 fdl fdl2-dl.bin 0x9efffe00 \
+  exec write_part boot build/diag/m527-scan/boot.bin reset
+```
+
+配合一次 `power + vol_down` 13.5 秒即可进入下载模式。
+
+### 当前设备状态
+
+```
+GPU 768 MHz（可用，UI 已进）
+每帧 ~9 ms
+关机界面：长按能出、间隔变短、动画流畅（你已确认）
+触摸：仍无响应
+```
