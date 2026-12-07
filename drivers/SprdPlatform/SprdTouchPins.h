@@ -20,6 +20,10 @@ public:
         owned=true;
         // func1 on I2C SDA3/SCL3, func4 on INT/RESET GPIO pads. Preserve
         // pull, drive strength, voltage-domain and sleep configuration bits.
+        // Log the pad window so a wrong SDA3 index is visible, then mux both
+        // SDA3 candidates (0x2b4/0x2b8) to func1 along with SCL3.
+        for(unsigned o=0x2ac;o<=0x2c8;o+=4)IOLog("M106 touch: pmx 0x%x=0x%x\n",o,pins.read32(o));
+        pins.write32(0x2b4,(pins.read32(0x2b4)&~0x30u)|0x30u);
         for(unsigned i=0;i<4;i++)pins.write32(pin[i],(savedPins[i]&~0x30u)|(i<2?0x30u:0));
         for(unsigned i=0;i<4;i++)if((pins.read32(pin[i])&0x30)!=(i<2?0x30u:0u)){restore();return Protocol;}
         output(2,false);pins.delay(20000);
