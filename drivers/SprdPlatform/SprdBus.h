@@ -106,6 +106,8 @@ public:
             io.delay(10);
         }
         io.write32(0,io.read32(0)&~1u);
+        { static unsigned n=0; if(n<8){ n++; IOLog("M110 i2c: timeout addr=0x%x ctl=0x%x st=0x%x div=0x%x\n",
+              address, io.read32(0), io.read32(0x14), io.read32(0x20)); } }
         io.write32(0x2c,1);
         return Timeout;
     }
