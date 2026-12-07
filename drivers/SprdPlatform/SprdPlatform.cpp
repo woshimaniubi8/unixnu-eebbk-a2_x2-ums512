@@ -780,9 +780,14 @@ void NativeSprdPlatform::identifyTouch() {
     setProperty("TouchControllerIdentified",false);
 }
 void NativeSprdPlatform::recoverTouchReset() {
-    // Reset only the two factory touch candidates after both addresses NACK.
-    // A responding controller keeps its firmware configuration and state.
-    if(goodixResult!=Nack || ftsResult[0]!=Nack || ftsResult[1]!=Nack || ftsResult[2]!=Nack)return;
+    // Reset the two factory touch candidates when they NACK, or when they ACK
+    // but answer with an all-zero identity: a controller held in reset with its
+    // rails up still acknowledges on the bus, so a pure NACK test never fires
+    // and the panel stays unidentified for the whole boot.
+    bool allNack = goodixResult==Nack && ftsResult[0]==Nack && ftsResult[1]==Nack && ftsResult[2]==Nack;
+    bool emptyIdentity = goodixResult==Ok;
+    for (unsigned i=0; i<sizeof(goodixId); ++i) if (goodixId[i]) emptyIdentity = false;
+    if (!allNack && !emptyIdentity) return;
     IODeviceMemory *memory=IODeviceMemory::withRange(0x32450000,0x1000);
     touchPinMap=memory?memory->map(kIOMapAnywhere|kIOMapInhibitCache):nullptr;
     OSSafeReleaseNULL(memory);
