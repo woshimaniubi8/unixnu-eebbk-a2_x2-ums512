@@ -605,3 +605,41 @@ extern "C" void native_aks_call(uint32_t selector, int32_t result)
 - **死锁已解除**（掐掉 datamigrator 生效，`ss-wait` 归零）；
 - SpringBoard/lsd 都正常跑起来了；
 - 下一个阻塞点是 AKS 的一个未实现 selector，属于基座组件的功能补齐。
+
+### AKS selector 全景（76 次调用，实跑统计）
+
+| selector | 次数 | 结果 |
+|---|---|---|
+| 0 | 8 | ✅ 0x0 |
+| 7 | 8 | ✅ 0x0 |
+| **8** | 6 | ❌ **0xe00002c7**（SpringBoard） |
+| 10 | 7 | ✅ 0x0 |
+| 11 | 6 | ✅ 0x0 |
+| 14 | 3 | ✅ 0x0 |
+| 17 | 11 | ✅ 0x0 |
+| 26 | 6 | ✅ 0x0 |
+| 27 | 6 | ✅ 0x0 |
+| **31** | 5 | ❌ 0xe00002c7 |
+| **32** | 2 | ❌ 0xe00002c7 |
+| 35 | 6 | ✅ 0x0 |
+| 57 | 1 | ❌ 0xe00002c7 |
+| 135 | 1 | ❌ 0xe00002c7 |
+
+**已实现：0/7/10/11/14/17/26/27/35；未实现：8/31/32/57/135。**
+
+启动日志也有对照：
+
+```
+bbk aks: optin=1 flag=0 raw=00000000 ramdisk=a4596000/2600000
+M145 aks: original upstream software-wrap=1 identity=factory-bluetooth bytes=6
+          profile=ephemeral-ram-data class=AppleKeyStore
+bbk aks: user client opened count=1
+```
+
+说明我们的 AKS shim 确实在服务（keybagd 的 selector 0/14、diskarbitrationd 的 17 都成功），
+只是**这 5 个 selector 没实现**。
+
+### 下一步（明确）
+
+补 8/31/32/57/135 的实现即可。难点在于：分发器在基座（`native_aks_call` 的调用方），
+本仓库只能看到结果、看不到返回逻辑。需要基座源码（Mac 上）或基座仓库。
