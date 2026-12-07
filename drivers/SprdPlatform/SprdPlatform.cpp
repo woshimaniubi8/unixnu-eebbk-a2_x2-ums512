@@ -805,6 +805,20 @@ void NativeSprdPlatform::identifyTouch() {
             }
             f4[n4]=0;
             IOLog("M147 touch: bus4 answering addresses: %s\n",f4);
+            // Synaptics DSX (0x20) and Solomon SSD20xx (0x53) use one-byte
+            // register addressing; a two-byte prologue can be NACKed before the
+            // address phase is even judged, so repeat the inventory that way.
+            char f1[64]={0}; unsigned n1=0;
+            for(uint8_t a=8;a<0x78;a++) {
+                uint8_t probe=0;
+                if(bus4.readRegister(a,0x00,1,&probe,1)==Ok && n1<60) {
+                    f1[n1++]='0';f1[n1++]='x';
+                    const char *hex="0123456789abcdef";
+                    f1[n1++]=hex[(a>>4)&15];f1[n1++]=hex[a&15];f1[n1++]=' ';
+                }
+            }
+            f1[n1]=0;
+            IOLog("M149 touch: bus4 one-byte inventory: %s\n",f1);
         }
     }
     // bus3 answers every address it is asked about, while bus4 returns a real
