@@ -94,7 +94,7 @@ public:
         io.write32(0,ctl);
         if(!read) for(size_t i=0;i<size;i++)io.write8(0x10,data[i]);
         io.write32(0,ctl|1);
-        for(unsigned i=0;i<5000;i++) {
+        for(unsigned i=0;i<20000;i++) {
             const uint32_t status=io.read32(0x14);
             if(status&4) {
                 Result result=(status&2) ? Nack : Ok;
