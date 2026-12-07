@@ -972,3 +972,53 @@ age = now - record.entered;
 需要用"进入时间 + 超时未返回"的新逻辑重写。
 
 **在重写之前，任何基于 `age_ms` 的推断都不成立**——包括我之前差点得出的"卡死 4 分钟"。
+
+## 第 156–157 轮：触摸复位缺陷已修，但面板仍不响应
+
+### 修掉的真实缺陷
+
+```c
+// 原来：四个地址全部 NACK 才复位
+if(goodixResult!=Nack || ftsResult[0]!=Nack || ...) return;
+```
+
+实测两端都是"**ACK 成功但 ID 全零**"（`status=0 id=00 00 00 00`），
+永远不会 NACK，所以**整场启动一次复位都没做过**。
+
+改成"全零身份也复位"后：
+
+```
+M105 touch: before reset gpio=0x2 dir=0x2 inen=0xffff pins=0/30/0/0
+M105 touch: factory reset result=0        ← 复位首次真正执行
+bbk touch: Goodix@14 status=0 id=00 00 00 00 version=0000
+```
+
+复位执行了，但 ID 仍全零。
+
+### 继续试：复位后延时 120 ms
+
+```
+be126e3 touch: give the controller 120ms after the reset pulse before identifying it
+```
+
+重新识别的结果仍是：
+
+```
+bbk touch: Goodix@14 status=0 id=00 00 00 00 version=0000
+bbk touch: FocalTech@38 status=0/0/0 chip=00 vendor=00 fw=00
+```
+
+**延时无效**，说明不是"复位后没等够"，而是面板本身不响应
+（可能是面板型号不同、I2C 通道/地址不符、或需要专用上电时序）。
+
+### 结论
+
+- 复位路径的缺陷是真实且已修复的；
+- 但触摸面板**在当前硬件/配置下无法识别**，这是独立的 bring-up 问题；
+- 没有触摸设备，也就没有触摸 HID 发布（`touchKind=0`）。
+
+### 性能成果不受影响
+
+```
+panic = 0，帧 = 12，每帧 8.95 ms，零尖峰，无死锁，vsync armed
+```
