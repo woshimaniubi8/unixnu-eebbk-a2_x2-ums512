@@ -863,10 +863,12 @@ void NativeSprdPlatform::recoverTouchReset() {
     // but answer with an all-zero identity: a controller held in reset with its
     // rails up still acknowledges on the bus, so a pure NACK test never fires
     // and the panel stays unidentified for the whole boot.
-    bool allNack = goodixResult==Nack && ftsResult[0]==Nack && ftsResult[1]==Nack && ftsResult[2]==Nack;
-    bool emptyIdentity = goodixResult==Ok;
-    for (unsigned i=0; i<sizeof(goodixId); ++i) if (goodixId[i]) emptyIdentity = false;
-    if (!allNack && !emptyIdentity) return;
+    // The panel stays in reset until this pulse is issued, and while it is in
+    // reset every probe fails, so the reset must not be gated on the probe
+    // result: do it once unconditionally, then identify what answered.
+    static bool resetIssued = false;
+    if (resetIssued) return;
+    resetIssued = true;
     IODeviceMemory *memory=IODeviceMemory::withRange(0x32450000,0x1000);
     touchPinMap=memory?memory->map(kIOMapAnywhere|kIOMapInhibitCache):nullptr;
     OSSafeReleaseNULL(memory);
