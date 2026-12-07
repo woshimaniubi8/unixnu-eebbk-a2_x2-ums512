@@ -14,6 +14,21 @@ template<class Pins,class Gpio> class TouchPins {
     }
 public:
     TouchPins(Pins &p,Gpio &g):pins(p),gpio(g) {}
+    // A slave left mid-transfer (the bootloader talks to the panel over this
+    // same bus) holds SDA low and the controller then reports BUSY forever.
+    // Clock it out as GPIO before handing the pads back to the controller.
+    void busRecover() {
+        constexpr unsigned sclBit=1u<<15, sdaBit=1u<<14;   // pads 0x2bc / 0x2b8 -> bank 5
+        constexpr unsigned b=5*0x80;
+        for(unsigned i=0;i<2;i++)pins.write32(pin[i],(pins.read32(pin[i])&~0x30u));
+        gpio.write32(b+4,(gpio.read32(b+4)&~(sclBit|sdaBit))|(sclBit|sdaBit));  // both outputs
+        gpio.write32(b+0x28,gpio.read32(b+0x28)|(sclBit|sdaBit));
+        for(unsigned i=0;i<9;i++) {
+            gpio.write32(b,sclBit); pins.delay(5);
+            gpio.write32(b,0);      pins.delay(5);
+        }
+        gpio.write32(b,sclBit); pins.delay(5);
+    }
     Result resetToAddress14() {
         if(owned)return Invalid;
         for(unsigned i=0;i<4;i++){savedPins[i]=pins.read32(pin[i]);savedGpio[i]=gpio.read32(bank+reg[i]);}
