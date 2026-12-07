@@ -534,3 +534,49 @@ OS 窗口（System 卷）**未密封、未加密**（`Sealed: No`, `FileVault: N
 4. 传回 Windows 刷入。
 
 由于内核带 `bbk-skip-rootauth`，改 System 卷不会触发签名校验失败（需实测确认）。
+
+## 第 130–131 轮：掐掉 datamigrator → 死锁消失，暴露下一层
+
+### 改动
+
+在 `kern_exec.c` 的成功 exec 路径上加一行（单行对单行，补丁必打得上）：
+
+```c
+if (strcmp(proc_best_name(p), "com.apple.datamigrator") == 0) { psignal(p, SIGKILL); }
+else native_bbk_ui_trace_exec(proc_getpid(p), proc_best_name(p), thread_tid(thread));
+```
+
+### 结果
+
+```
+M175 exit: pid=140 name=com.apple.datamigrator signal=9     ← 被掐掉
+M175 exit: pid=148 name=com.apple.datamigrator signal=9     ← 第二次也被掐掉
+M144 aks: pid=242 name=lsd selector=0 result=0x0 count=64   ← lsd 存活且活跃
+ss-wait: 无任何记录                                           ← owner=2563 死锁消失
+M144 aks: pid=31 name=SpringBoard selector=27 result=0x0 count=16
+M144 aks: pid=31 name=SpringBoard selector=8  result=0xe00002c7 count=16
+panic=0, 帧=12, vsync armed
+```
+
+### 里程碑
+
+- **8 个进程等 owner=2563 的永久死锁已经消失**（`ss-wait` 一条都没有了）；
+- **lsd 不再被杀**，且被正常调用（selector=0，count=64）；
+- **SpringBoard 在跑**，并且在调用 AKS。
+
+### 新的（更上层的）阻塞点
+
+```
+M144 aks: pid=31 name=SpringBoard selector=8 result=0xe00002c7
+```
+
+`0xe00002c7` = `kIOReturnUnsupported`。
+SpringBoard 向 AKS（AppleKeyStore）发 selector 8，得到"不支持"。
+
+这解释了为什么按键仍无绘制：SpringBoard 卡在 keystore/密钥相关的初始化上，
+还没走到"提交首帧"。
+
+### 下一步
+
+查 AKS selector 8 对应哪个操作、我们的实现里为什么返回 unsupported。
+这是从"死锁"推进到"具体 API 缺口"的实质进展。
