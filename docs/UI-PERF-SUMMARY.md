@@ -643,3 +643,37 @@ bbk aks: user client opened count=1
 
 补 8/31/32/57/135 的实现即可。难点在于：分发器在基座（`native_aks_call` 的调用方），
 本仓库只能看到结果、看不到返回逻辑。需要基座源码（Mac 上）或基座仓库。
+
+## 第 134–136 轮：复验最优配置 + AKS 开关 A/B
+
+### AKS 开关对照
+
+| 配置 | 表现 | 帧数 |
+|---|---|---|
+| `bbk-aks-state=1` | 服务已发布，9 个 selector 可用 | **12** |
+| `bbk-aks-state=0` | `not published; explicit ephemeral RAM Data profile required` | 6 |
+
+**结论：AKS shim 必须开启。** 缺的那 5 个 selector 不是"开了才有问题"，
+而是"只实现了 9 个"。
+
+### 最优配置复验（刷回 m506-nodm）
+
+```
+lines = 8,703
+panic = 0
+帧    = 12
+ss-wait = 0 条                    ← 死锁彻底消失
+datamigrator 被杀 = 15 次          ← exec 钩子持续生效
+```
+
+### 当前完整状态
+
+| 项 | 数值 | 对比基线 |
+|---|---|---|
+| 启动期 eMMC 锁等待 | 35–39 s | 121.2 s（−70%） |
+| 每帧 total_us 平均 | ~9.0 ms | 25.0 ms（−64%） |
+| 每帧最大 | 9.4 ms | 211 ms（−96%） |
+| >50 ms 的帧 | 0 / 12 | 3 / 12 |
+| vsync | armed with client | no client yet |
+| UI 死锁 | 无（ss-wait 0） | 8 进程等 owner=2563 |
+| 未实现 AKS selector | 8 / 31 / 32 / 57 / 135 | — |
