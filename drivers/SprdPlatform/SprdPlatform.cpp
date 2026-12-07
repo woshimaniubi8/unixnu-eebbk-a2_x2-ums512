@@ -360,7 +360,7 @@ void NativeSprdPlatform::identifyRadioGpu() {
     // Run before this service starts its polling timer. ADI transactions share
     // the platform's existing controller owner; no second ADI worker is added.
     IOMemoryMap *m[5]={};Registers r[5];
-    const uint64_t physical[5]={0x71200000,0x32080000,0x327e0000,0x60100000,0x60000000};
+    const uint64_t physical[5]={0x71200000,0x32080000,0x327e0000,0x60100000,0x70600000};
     bool mapped=true;
     for(unsigned i=0;i<5;i++){
         IODeviceMemory *d=IODeviceMemory::withRange(physical[i],i==4?0x100000:0x1000);
