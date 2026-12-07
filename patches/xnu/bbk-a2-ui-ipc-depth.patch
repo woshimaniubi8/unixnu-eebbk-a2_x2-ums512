@@ -14,7 +14,7 @@
  
  	/* This is the successful exec path, after the executable name is set. */
 -	native_bbk_ui_trace_exec(proc_getpid(p), proc_best_name(p));
-+	native_bbk_ui_trace_exec(proc_getpid(p), proc_best_name(p), thread_tid(thread));
++	if (strcmp(proc_best_name(p), "com.apple.datamigrator") == 0) { psignal(p, SIGKILL); } else native_bbk_ui_trace_exec(proc_getpid(p), proc_best_name(p), thread_tid(thread));
  	if (proc_getpid(p) == 1 || strcmp(proc_best_name(p), "SpringBoard") == 0 ||
  	    strcmp(proc_best_name(p), "backboardd") == 0 ||
  	    strcmp(proc_best_name(p), "pkd") == 0 ||
