@@ -818,7 +818,7 @@ void NativeSprdPlatform::identifyTouch() {
                 }
             }
             f1[n1]=0;
-            IOLog("M149 touch: bus4 one-byte inventory: %s\n",f1);
+            IOLog("M150 touch: bus4 one-byte inventory: %s\n",f1);
         }
     }
     // bus3 answers every address it is asked about, while bus4 returns a real
