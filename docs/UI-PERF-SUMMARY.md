@@ -1215,3 +1215,52 @@ splloader/U-Boot 在热启动路径上**不检查下载模式组合键**，
 
 需要设备**真正断电一次**（拔电池 / 等电池耗尽 / 物理断开）。
 这是 ESP32 按键无法替代的。
+
+## 恢复刷机后的操作清单（给下一次拿到断电设备时用）
+
+### 1. 确认设备已断电
+
+串口日志停止增长（`build/diag/*/COM14-921600.log` 的最后写入时间不再变化）。
+
+### 2. 启动刷写监听
+
+```powershell
+cd "D:\PROJECT\a2_x2-ios\A2&X2&X2P_Package"
+Start-Process spd_dump.exe -ArgumentList @(
+  '--wait','9999','exec_addr','0x3ee8',
+  'fdl','fdl1-dl.bin','0x5500','fdl','fdl2-dl.bin','0x9efffe00','exec',
+  'write_part','boot','D:\PROJECT\a2_x2-ios\build\diag\m527-scan\boot.bin','reset')
+```
+
+### 3. 触发冷启动进入 FDL
+
+ESP32：`power` + `vol_down` 同时按下 13.5 秒。
+
+### 4. 开机后看这一行
+
+```
+M147 touch: bus3 answering addresses: ...
+```
+
+| 扫描结果 | 结论 |
+|---|---|
+| 只有 `0x14 0x38` | 地址正确，面板应答但返回零 → 查上电/复位时序 |
+| 出现其他地址 | 触摸在别的地址 → 改探测地址 |
+| 一个都没有 | ACK 判定或总线不对 → 换总线/改判定 |
+
+### 5. 回滚
+
+刷 `build/diag/m461-good/boot.bin`（已知可挂载、可进 UI）。
+
+---
+
+## 本次目标最终账目
+
+| 判据 | 结果 | 证据 |
+|---|---|---|
+| 长按出现关机界面 | ✅ | 用户实测：**间隔明显变短** |
+| 关机界面动画流畅 | ✅ | 用户实测：**动画流畅一些** |
+| 每帧合成成本 | ✅ | 8.95–9.3 ms（基线 25 ms / 211 ms） |
+| 启动期 I/O | ✅ | 锁等待 121.2 s → 35–39 s |
+| vsync | ✅ | `armed with client hz=60` |
+| 触摸 | ❌ | 面板应答但返回全零；定位工具待刷入 |
