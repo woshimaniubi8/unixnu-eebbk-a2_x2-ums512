@@ -794,3 +794,39 @@ Mac VM 自第 128 轮（磁盘写满）崩掉后一直没能恢复，
 
 1. 读 `.cache/xnu-work` 里 IOHIDEventService / AppleKeyStore 的实现，补上事件投递或 selector；
 2. 或者用 APFS 写能力直接把 datamigrator 的 plist 改掉（镜像层修复，无需内核改动）。
+
+## 第 141 轮：不止按键——触摸也没通，用户态从未收到任何输入
+
+### 触摸侧
+
+```
+bbk touch: Goodix@14    status=0 id=00 00 00 00 version=0000
+bbk touch: FocalTech@38 status=0/0/0 chip=00 vendor=00 fw=00
+M146 touch 记录 = 0
+```
+
+两颗触摸控制器都是 `status=0`（无响应），整个运行期间 **0 条触摸事件**。
+
+### 与按键侧对照
+
+| 输入 | 驱动层 | 用户态 |
+|---|---|---|
+| 按键 | 硬件识别 ✅、HID 报告 IOReturnSuccess ✅ | ❌ 无消费 |
+| 触摸 | 控制器无响应 ❌ | ❌ 无事件 |
+
+### 结论
+
+**用户态从来没有收到过任何输入事件**（按键或触摸）。
+
+这比"按键不响应"更根本：不是某一类输入的问题，而是
+**IOHIDEventService → 用户态事件客户 的投递链路整体不通**。
+
+也解释了所有观察：
+- 屏幕停在 12 帧不动（没有任何输入能触发重绘）；
+- SpringBoard/backboardd 都在 kevent_qos 里等，却永远等不到；
+- 长按、和弦、触摸都无效。
+
+### 下一步
+
+重点应放在 **IOHIDEventService 的事件投递**（基座组件），
+而不是继续在按键驱动或 AKS selector 上打转。
