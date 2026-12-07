@@ -756,74 +756,23 @@ void NativeSprdPlatform::requirePollingPower() {
     else if(ticks<6000)IOLog("M106 power: PM assertion pending root=%p tick=%u\n",sleepRoot,ticks);
 }
 void NativeSprdPlatform::identifyTouch() {
-    // Scan the bus once: an all-zero identity at the expected addresses cannot
-    // be told apart from an addressing mistake, so list what actually answers.
+    // The overlay names the panel as synaptics,dsx at 0x20 or
+    // solomon,ssd20xx at 0x53, and both use one-byte register addressing. Probe
+    // only those two candidates: a full address sweep blocks the boot path.
     {
-        static bool scanned=false;
-        if(!scanned) {
-            scanned=true;
-            char found[64]={0}; unsigned n=0;
-            for(uint8_t a=8;a<0x78;a++) {
-                uint8_t probe=0;
-                if(bus3.readRegister(a,0x0000,2,&probe,1)==Ok && n<60) {
-                    found[n++]='0';found[n++]='x';
-                    const char *hex="0123456789abcdef";
-                    found[n++]=hex[(a>>4)&15];found[n++]=hex[a&15];found[n++]=' ';
-                }
-            }
-            found[n]=0;
-            IOLog("M147 touch: bus3 answering addresses: %s\n",found);
-            // The overlay names the panel as synaptics,dsx at 0x20 or
-            // solomon,ssd20xx at 0x53, and bus4 holds only the charger. The
-            // UMS512 I2C controllers sit at 0x2021_0000 + k*0x10000; 0x6000_0000
-            // answers every address, so it is not an I2C block at all.
-            for(unsigned k=0;k<5;k++) {
-                IODeviceMemory *dm=IODeviceMemory::withRange(0x20210000ull+0x10000ull*k,0x1000);
-                IOMemoryMap *mp=dm?dm->map(kIOMapInhibitCache):nullptr;
-                OSSafeReleaseNULL(dm);
-                if(!mp) continue;
-                Registers rr; rr.base=(volatile uint8_t *)mp->getVirtualAddress();
-                I2c<Registers> bk{rr};
-                bk.configure26000kHz400kHz();
-                uint8_t v=0;
-                Result a20=bk.readRegister(0x20,0x00,1,&v,1);
-                Result a53=bk.readRegister(0x53,0x00,1,&v,1);
-                IOLog("M148 touch: i2c%u base=0x%llx 0x20=%d 0x53=%d\n",
-                      k,(unsigned long long)(0x20210000ull+0x10000ull*k),a20,a53);
-                mp->release();
-            }
-            // bus3 reports an ACK for every address, bus4 does not, so the only
-            // trustworthy inventory of this bus comes from bus4.
-            char f4[64]={0}; unsigned n4=0;
-            for(uint8_t a=8;a<0x78;a++) {
-                uint8_t probe=0;
-                if(bus4.readRegister(a,0x0000,2,&probe,1)==Ok && n4<60) {
-                    f4[n4++]='0';f4[n4++]='x';
-                    const char *hex="0123456789abcdef";
-                    f4[n4++]=hex[(a>>4)&15];f4[n4++]=hex[a&15];f4[n4++]=' ';
-                }
-            }
-            f4[n4]=0;
-            IOLog("M147 touch: bus4 answering addresses: %s\n",f4);
-            // Synaptics DSX (0x20) and Solomon SSD20xx (0x53) use one-byte
-            // register addressing; a two-byte prologue can be NACKed before the
-            // address phase is even judged, so repeat the inventory that way.
-            char f1[64]={0}; unsigned n1=0;
-            for(uint8_t a=8;a<0x78;a++) {
-                uint8_t probe=0;
-                if(bus4.readRegister(a,0x00,1,&probe,1)==Ok && n1<60) {
-                    f1[n1++]='0';f1[n1++]='x';
-                    const char *hex="0123456789abcdef";
-                    f1[n1++]=hex[(a>>4)&15];f1[n1++]=hex[a&15];f1[n1++]=' ';
-                }
-            }
-            f1[n1]=0;
-            IOLog("M150 touch: bus4 one-byte inventory: %s\n",f1);
+        static bool probed=false;
+        if(!probed) {
+            probed=true;
+            uint8_t v=0;
+            Result p20=bus4.readRegister(0x20,0x00,1,&v,1);
+            Result p53=bus4.readRegister(0x53,0x00,1,&v,1);
+            uint8_t w=0;
+            Result q20=bus3.readRegister(0x20,0x00,1,&w,1);
+            Result q53=bus3.readRegister(0x53,0x00,1,&w,1);
+            IOLog("M180 touch: bus4 0x20=%d 0x53=%d | bus3 0x20=%d 0x53=%d\n",
+                  p20,p53,q20,q53);
         }
     }
-    // bus3 answers every address it is asked about, while bus4 returns a real
-    // charger id at 0x6b, so probe both buses and keep whichever answers with a
-    // plausible Goodix version string.
     uint8_t *id=goodixId,config[5]={};
     bool useBus4=false;
     Result r=bus3.readRegister(0x14,0x8140,2,id,sizeof(goodixId));
