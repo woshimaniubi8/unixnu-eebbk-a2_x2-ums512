@@ -894,3 +894,26 @@ bbk-mali-system=1 bbk-mali-userspace=1 sheng-vsync=60
 
 内核：`fix/trace-off-bf5`（bf52abf + 关 syscall 追踪 + RGhA 表 + datamigrator 掐断 + freerun 开关）
 注意：**不要**加 `bbk-ui-diagnostics=1`（每帧多花约 4.5 ms）。
+
+## 第 147 轮：开源 XNU 里没有 HID 实现
+
+排查结果：
+
+```
+apple-oss-distributions/xnu @ xnu-10063.141.1
+  iokit/            → DriverKit, Examples, Exclaves, Families, IOKit,
+                      IOKitUser, Kernel, System, bsddev, conf
+  iokit/hid         → Not Found
+  iokit/bsddev      → DINetBootHook, IOKitBSDInit, skywalk（无 HID）
+```
+
+GOOGLE/苹果开源 xnu 里 **不含 IOHIDEventService / IOHIDEventDriver**，
+那些属于闭源组件（或 UniXNU 基座自行 vendor 的部分）。
+
+### 这意味着
+
+事件投递链路的源码只有两条获取途径：
+1. Mac VM 里的 UniXNU 树（`.cache/xnu-work` + 基座子模块）——**Mac 仍不可用**；
+2. 基座自己的仓库（`UniXNU/IOHID*`之类的子模块）——GitHub 上没找到对应目录。
+
+所以"补事件投递"这件事，目前没有任何可用的源码入口。
