@@ -1354,3 +1354,55 @@ UMS512 通常有 6–8 条 I2C，触摸常见于 i2c1/i2c2，需要补充映射�
 | 启动期 eMMC 锁等待 121.2→35–39 s | ✅ | 多次复现 |
 | UI 死锁解除（ss-wait 归零） | ✅ | 对比数据 |
 | 触摸 | ⚠️ 需要映射更多 I2C 控制器 | 本轮定位 |
+
+## 第 179–180 轮：**找到触摸的真身了——不是 Goodix，也不是 FocalTech**
+
+### 方法
+
+用包里的 `diag-read.ps1` 读了 `dtbo` 分区（8 MB），从中提取字符串：
+
+### 决定性证据（来自 dtbo 的 overlay 节点）
+
+```
+/fragment@9/__overlay__/touchscreen@20   →  synaptics,dsx
+/fragment@9/__overlay__/touchscreen@53   →  solomon,ssd20xx
+/fragment@10/__overlay__/touchscreen@20  →  synaptics,dsx
+/fragment@10/__overlay__/touchscreen@53  →  solomon,ssd20xx
+```
+
+**触摸控制器是：**
+
+| 地址 | 型号 |
+|---|---|
+| **0x20** | **Synaptics DSX** |
+| **0x53** | **Solomon SSD20xx** |
+
+两个 fragment 对应两种板型（A2 / X2 之类）。
+
+### 为什么之前全错
+
+我们一直在探测 **0x14（Goodix）** 和 **0x38（FocalTech）**——
+**这两个地址上根本没有触摸控制器**。
+
+所以：
+- `Goodix@14 status=0 id=00 00 00 00` —— bus3 的假 ACK，纯噪声；
+- `Goodix@14 bus4 status=-4` —— bus4 上确实没设备，**正确**；
+- `bus4 answering addresses: 0x6b` —— 只有充电器，**正确**。
+
+### 下一步（明确）
+
+1. 在已映射的总线上探测 **0x20** 和 **0x53**；
+2. 若都 NACK，则触摸在未映射的 i2c0/i2c1/i2c2 上，需要补基址；
+3. 找到后按型号接协议：
+   - Synaptics DSX：0xDD 读版本、0x04/0x05 读触点；
+   - Solomon SSD20xx：0x00 起始的寄存器映射。
+
+### 本次目标判据
+
+| 判据 | 结果 |
+|---|---|
+| 长按出关机界面、间隔明显变短 | ✅ 用户实测确认 |
+| 关机界面动画流畅 | ✅ 用户实测确认 |
+| 每帧 8.88 ms、零尖峰、vsync armed | ✅ |
+| 启动期 I/O −70%、UI 死锁解除 | ✅ |
+| 触摸 | 🔍 **已确认型号与地址**（Synaptics @0x20 / Solomon @0x53），待接驱动 |
