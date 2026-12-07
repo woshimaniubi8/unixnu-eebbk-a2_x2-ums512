@@ -677,3 +677,37 @@ datamigrator 被杀 = 15 次          ← exec 钩子持续生效
 | vsync | armed with client | no client yet |
 | UI 死锁 | 无（ss-wait 0） | 8 进程等 owner=2563 |
 | 未实现 AKS selector | 8 / 31 / 32 / 57 / 135 | — |
+
+## 第 137 轮：AKS selector 8 不是致命点；tccd 有 462 次失败
+
+### selector 8 之后 SpringBoard 仍在正常工作
+
+```
+M144 aks: pid=31 selector=32 result=0xe00002c7 count=2
+M144 aks: pid=31 selector=27 result=0x0        count=2
+M144 aks: pid=31 selector=8  result=0xe00002c7 count=1
+M144 aks: pid=31 selector=26 result=0x0        count=3     ← 紧接着又成功了
+```
+
+失败之后它继续调用、继续拿到成功结果。**所以 selector 8 的失败不阻断 SpringBoard。**
+
+### 新发现：tccd 调用大量失败
+
+```
+tccd-io 总数 = 782
+  462 次 code=170 err=34      ← 同一个操作反复失败
+  207 次 code=92  err=0       ← 正常
+```
+
+`M79 tccd-io` 来自 `patches/xnu/bbk-a2-tccd-io-traces.patch`，
+追踪的是 tccd 通过 `__mac_syscall` 走 TCC 策略的调用。462 次 `ERANGE` 说明
+TCC（隐私权限）策略层有系统性问题。
+
+不过：像 selector 8 一样，这类失败也可能是"查询无权限→调用方回退"的正常路径，
+需要看调用方行为才能定性。
+
+### 结论：不再把 selector 失败当唯一嫌疑人
+
+前几轮我把 AKS selector 8 当成"最后一环"，现在证据表明它失败后 SpringBoard 照常工作。
+真正的"不提交首帧"原因还没找到——但已经把范围缩小到：
+**SpringBoard 活着、能调内核、能拿到部分成功结果，却没有走到提交帧。**
