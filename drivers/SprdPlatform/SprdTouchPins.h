@@ -28,7 +28,10 @@ public:
         // configuration in a second block; sweep both to find the pull registers.
         for(unsigned o=0;o<0x1000;o+=4){uint32_t v=pins.read32(o);if((v&0x30)==0x30||v)IOLog("M106 touch: pmx 0x%x=0x%x\n",o,v);}
         pins.write32(0x2b4,(pins.read32(0x2b4)&~0x30u)|0x30u);
-        for(unsigned i=0;i<4;i++)pins.write32(pin[i],(savedPins[i]&~0x30u)|(i<2?0x30u:0));
+        // Enable the internal pull-up on the two I2C pads as well: the board
+        // also has external resistors, but a missing or lifted one shows up as
+        // an unacknowledged bus exactly like this.
+        for(unsigned i=0;i<4;i++)pins.write32(pin[i],(savedPins[i]&~0xf0u)|(i<2?0xb0u:0));
         for(unsigned i=0;i<4;i++)if((pins.read32(pin[i])&0x30)!=(i<2?0x30u:0u)){restore();return Protocol;}
         // gt9xx: INT high while RESET rises selects address 0x14. GPIO144=INT (bit16), GPIO145=RESET (bit17).
         output(1u<<16,true);output(1u<<17,false);pins.delay(20000);
