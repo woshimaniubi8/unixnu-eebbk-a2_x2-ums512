@@ -936,3 +936,39 @@ spd_dump --wait 9999 exec_addr 0x3ee8 fdl fdl1-dl.bin 0x5500 fdl fdl2-dl.bin 0x9
 `
 
 回滚：刷 uild/diag/m461-good/boot.bin（sha256 B5B621F6…）。
+
+## 第 152 轮：纠正一个容易误读的数据——`age_ms` 不代表阻塞时长
+
+### 机制
+
+`bbk_ui_records[]` 写入发生在 syscall 入口：
+
+```c
+if (slot < BBK_UI_SLOTS) bbk_ui_records[slot] = record;
+```
+
+**清零只发生在进程 exec 时**（`bbk_ui_records[i] = (struct bbk_ui_record){0}`）。
+线程正常退出后，它的记录**不会被清除**。
+
+所以：
+
+```c
+age = now - record.entered;
+```
+
+表示的是"**该线程最后一次进入 syscall 距今多久**"，
+线程结束后时间继续增长 —— 这不是"阻塞时长"。
+
+### 因此
+
+之前看到的 `age_ms=258927`（258 秒）+ `trap=361`（bsdthread_terminate）
+**不是"线程卡在 terminate 里 4 分钟"**，而是"这个已结束线程最后一次进入 syscall 是在 258 秒前"。
+
+统计里 `trap=361` 占比最高也是同一原因：线程退出前的最后一条 syscall 就是 terminate。
+
+### 结论
+
+这个诊断器**无法**用来定位"卡在哪个 syscall"，
+需要用"进入时间 + 超时未返回"的新逻辑重写。
+
+**在重写之前，任何基于 `age_ms` 的推断都不成立**——包括我之前差点得出的"卡死 4 分钟"。
