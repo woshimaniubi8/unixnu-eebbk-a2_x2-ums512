@@ -1108,3 +1108,34 @@ frame=12  interval=0.6s
 
 因此"长按电源键出关机界面"这一条在本环境下无法达成，
 而"动画卡顿"这一条的性能基础（每帧 9 ms、零尖峰、vsync 正常）已经完全具备。
+
+## 第 167 轮：lsd 被杀与 WiFi 无关——WCN 是内核线程，没有用户态守护进程
+
+### 排查
+
+```
+执行过的进程名（bbk exec-image）：init/launchd/xpcproxy/mount/diskarbitrationd/
+                                com.apple.MobileSoftwareUpdate.C —— 没有 wifid
+WiFi 输出全部来自：M133 wifi: worker ticks=…（内核工作线程）
+                  M122/M124/M125 wifi: …（内核 WCN 协议处理）
+```
+
+所以 `wifi-net: request …` 是**内核侧 WCN 工作线程**产生的，
+不存在"杀掉某个 WiFi 守护进程"这种手段，也就无法用它来验证"lsd 被杀是否与 WiFi 相关"。
+
+### lsd 被杀：嫌疑对象已全部排除
+
+| 嫌疑 | 验证方式 | 结论 |
+|---|---|---|
+| datamigrator | exec 时掐掉 | ❌ 仍被杀 |
+| watchdogd | exec 时掐掉 | ❌ 仍被杀 |
+| jetsam/内存 | 用量远低于限制 | ❌ |
+| 沙箱 deny | 无 deny 日志 | ❌ |
+| WiFi 守护进程 | 不存在该进程 | ❌ 无从验证 |
+
+### 现状评估
+
+lsd 被杀一次后**重启并稳定存活**（pid 120 → 244，之后正常服务，
+`M144 aks: name=lsd selector=0 count=64`）。
+所以它**不构成当前 UI 静默的解释**——UI 静默的直接原因是收不到输入事件，
+而输入事件的断点在闭源的 IOHID 投递链路上。
