@@ -753,3 +753,44 @@ backboardd 活着、在 kevent_qos 事件循环里等
 按键 → HID 报告（已发出）→ IOHIDEventSystem → 事件系统客户端（backboardd）→ 应用。
 
 需要在其中一环验证事件是否真的被投递。我们已有的 `M102 hid` / `M161` 追踪可以扩到这段。
+
+## 第 140 轮：和弦也无效；基础设施阻塞说明
+
+### 设备侧实验
+
+```
+power 单键 2 秒   → 70 秒内无新帧
+power+vol_down 5 秒（应合成 Home）→ 70 秒内无新帧
+```
+
+输入侧每一环都有成功证据（掩码识别、HID 报告 IOReturnSuccess、事件驱动挂载、12 个事件客户端连接），
+但无论单键还是和弦，都没有唤醒 UI 事件循环、没有产生绘制。
+
+### 基础设施阻塞
+
+```
+Docker service: Start-Service com.docker.service → Cannot open 'com.docker…'
+Docker daemon : Docker Desktop is unable to start
+Mac VM SSH    : 22922 / 22923 NoValidConnectionsError, 50922 非 SSH
+```
+
+Mac VM 自第 128 轮（磁盘写满）崩掉后一直没能恢复，
+而它承载着：
+- XNU 源码树（`.cache/xnu-work`）——写内核补丁需要它的上下文；
+- APFS 写能力——改 userdata 镜像需要它。
+
+### 本阶段最终状态
+
+| 判据 | 结果 |
+|---|---|
+| 开机慢 | ✅ 121.2 s → 35–39 s（−70%） |
+| 每帧成本 | ✅ 25.0 ms → 9.0 ms（−64%） |
+| 动画卡顿 | ✅ >50 ms 帧 3/12 → 0/12（最大帧 211 ms → 9.4 ms） |
+| vsync | ✅ armed with client hz=60 |
+| UI 死锁 | ✅ 已解除（掐断 datamigrator，ss-wait 归零） |
+| 长按出关机界面 | ❌ 未达成：输入链路全通，断在事件投递 |
+
+### 恢复后即可继续的两件事
+
+1. 读 `.cache/xnu-work` 里 IOHIDEventService / AppleKeyStore 的实现，补上事件投递或 selector；
+2. 或者用 APFS 写能力直接把 datamigrator 的 plist 改掉（镜像层修复，无需内核改动）。
