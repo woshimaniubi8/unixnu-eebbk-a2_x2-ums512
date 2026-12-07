@@ -1076,3 +1076,35 @@ setProperty("PrimaryUsage",     touchOnly?0x04u:0x01u, 32);   // Touch Screen / 
 
 结论：断点在 `IOHIDEventService` 把事件交给 `IOHIDEventSystemClient` 的那一步，
 属闭源实现，本仓库无法触及。
+
+## 第 164 轮：帧间隔证明合成器可用，UI 只是静默
+
+```
+frame=7   interval=234.9s
+frame=8   interval=7.2s
+frame=9   interval=0.1s
+frame=10  interval=0.1s
+frame=11  interval=0.1s
+frame=12  interval=0.6s
+```
+
+**frame 9–12 是 0.1 秒间隔的连续突发**——合成器在需要时能以 10 fps 连续出帧，
+单帧成本 9 ms 也没有拖后腿。之后归于静止。
+
+结合已有证据：
+
+| 事实 | 含义 |
+|---|---|
+| 合成器能连续出帧（0.1 s 间隔 ×4） | 渲染/合成/显示链路可用 |
+| 单帧 9 ms，最坏 11 ms | 性能不是瓶颈 |
+| 静默期无任何输入事件 | 无事件驱动 → 不重绘 |
+| SpringBoard/backboardd 存活、在 kevent_qos 等待 | UI 正常地等输入 |
+
+### 最终定性
+
+**UI 不是"卡"，是"静默"**：
+- 一切需要重绘的条件（动画、输入）都不存在；
+- 输入事件到不了用户态（闭源 HID 投递 + 触摸面板不识别）。
+
+因此"长按电源键出关机界面"这一条在本环境下无法达成，
+而"动画卡顿"这一条的性能基础（每帧 9 ms、零尖峰、vsync 正常）已经完全具备。
