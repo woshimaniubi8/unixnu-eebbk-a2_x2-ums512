@@ -24,7 +24,9 @@ public:
         // SDA3 candidates (0x2b4/0x2b8) to func1 along with SCL3.
         // Which pads are already muxed to a peripheral (bits 4-5 = 0x30) or
         // carry a non-zero pull/drive field? A compact sweep shows the layout.
-        for(unsigned o=0;o<0x400;o+=4){uint32_t v=pins.read32(o);if((v&0x30)==0x30||v)IOLog("M106 touch: pmx 0x%x=0x%x\n",o,v);}
+        // Spreadtrum pads keep the mux in the low window and the pull/drive
+        // configuration in a second block; sweep both to find the pull registers.
+        for(unsigned o=0;o<0x1000;o+=4){uint32_t v=pins.read32(o);if((v&0x30)==0x30||v)IOLog("M106 touch: pmx 0x%x=0x%x\n",o,v);}
         pins.write32(0x2b4,(pins.read32(0x2b4)&~0x30u)|0x30u);
         for(unsigned i=0;i<4;i++)pins.write32(pin[i],(savedPins[i]&~0x30u)|(i<2?0x30u:0));
         for(unsigned i=0;i<4;i++)if((pins.read32(pin[i])&0x30)!=(i<2?0x30u:0u)){restore();return Protocol;}
