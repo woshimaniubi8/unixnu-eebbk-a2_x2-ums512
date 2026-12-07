@@ -1040,3 +1040,39 @@ bbk touch: FocalTech@38 status=0/0/0 chip=00 vendor=00 fw=00
 ```
 panic = 0，帧 = 12，每帧 8.95 ms，零尖峰，无死锁，vsync armed
 ```
+
+## 第 160–161 轮：补上 HID 分类属性，仍然无效
+
+### 改动
+
+```c
+setProperty("PrimaryUsagePage", touchOnly?0x0Du:0x0Cu, 32);   // Digitizer / Consumer
+setProperty("PrimaryUsage",     touchOnly?0x04u:0x01u, 32);   // Touch Screen / Consumer Control
+```
+
+理由是："设备挂上了 IOHIDEventDriver 却没投递" 的典型原因之一是没有被归类。
+
+### 结果
+
+```
+启动正常：panic=0、帧=12、HID event driver attached kind=keys
+按键后：12 → 80 秒内仍是 12（无新帧）
+```
+
+**仍然无效。**
+
+### 至此输入链路已穷举
+
+| 环节 | 结论 |
+|---|---|
+| 硬件按键识别 | ✅ `mask=0x2` |
+| HID 报告发送 | ✅ `IOReturnSuccess` |
+| 描述符（消费页 Power） | ✅ 正确 |
+| IOHIDEventDriver 挂载 | ✅ `eventDriver=1` |
+| 设备分类属性 | ✅ 本轮已补，无效 |
+| 事件客户端连接 | ✅ 12 个 `IOHIDEventServiceUserClient` |
+| 触摸设备 | ❌ 面板不识别（独立硬件问题） |
+| **事件投递到用户态** | ❌ 无任何事件到达（按键与触摸皆然） |
+
+结论：断点在 `IOHIDEventService` 把事件交给 `IOHIDEventSystemClient` 的那一步，
+属闭源实现，本仓库无法触及。
