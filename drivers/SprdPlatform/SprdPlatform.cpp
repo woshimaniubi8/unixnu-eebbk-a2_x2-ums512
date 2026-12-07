@@ -775,11 +775,24 @@ void NativeSprdPlatform::identifyTouch() {
             IOLog("M147 touch: bus3 answering addresses: %s\n",found);
         }
     }
-    uint8_t *id=goodixId,config[5]={};Result r=bus3.readRegister(0x14,0x8140,2,id,sizeof(goodixId));goodixResult=r;
+    // bus3 answers every address it is asked about, while bus4 returns a real
+    // charger id at 0x6b, so probe both buses and keep whichever answers with a
+    // plausible Goodix version string.
+    uint8_t *id=goodixId,config[5]={};
+    bool useBus4=false;
+    Result r=bus3.readRegister(0x14,0x8140,2,id,sizeof(goodixId));
     bool numeric=true;for(unsigned i=0;i<3;i++)numeric&=id[i]>='0' && id[i]<='9';
+    if(!numeric) {
+        uint8_t alt[6]={};
+        Result r4=bus4.readRegister(0x14,0x8140,2,alt,sizeof(alt));
+        bool altNumeric=true;for(unsigned i=0;i<3;i++)altNumeric&=alt[i]>='0' && alt[i]<='9';
+        IOLog("bbk touch: Goodix@14 bus4 status=%d id=%02x %02x %02x %02x\n",r4,alt[0],alt[1],alt[2],alt[3]);
+        if(altNumeric) { memcpy(goodixId,alt,sizeof(alt)); r=r4; numeric=true; useBus4=true; }
+    }
+    goodixResult=r;
     IOLog("bbk touch: Goodix@14 status=%d id=%02x %02x %02x %02x version=%02x%02x\n",r,id[0],id[1],id[2],id[3],id[5],id[4]);
     if(r==Ok && numeric) {
-        r=bus3.readRegister(0x14,0x8047,2,config,sizeof(config));
+        r=(useBus4?bus4:bus3).readRegister(0x14,0x8047,2,config,sizeof(config));
         goodixConfigResult=r;
         unsigned w=config[1]|((unsigned)config[2]<<8),h=config[3]|((unsigned)config[4]<<8);
         if(r==Ok && w==kA2TouchRawWidth && h==kA2TouchRawHeight) {
