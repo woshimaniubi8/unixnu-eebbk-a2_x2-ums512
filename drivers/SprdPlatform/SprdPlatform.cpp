@@ -756,6 +756,25 @@ void NativeSprdPlatform::requirePollingPower() {
     else if(ticks<6000)IOLog("M106 power: PM assertion pending root=%p tick=%u\n",sleepRoot,ticks);
 }
 void NativeSprdPlatform::identifyTouch() {
+    // Scan the bus once: an all-zero identity at the expected addresses cannot
+    // be told apart from an addressing mistake, so list what actually answers.
+    {
+        static bool scanned=false;
+        if(!scanned) {
+            scanned=true;
+            char found[64]={0}; unsigned n=0;
+            for(uint8_t a=8;a<0x78;a++) {
+                uint8_t probe=0;
+                if(bus3.readRegister(a,0x0000,2,&probe,1)==Ok && n<60) {
+                    found[n++]='0';found[n++]='x';
+                    const char *hex="0123456789abcdef";
+                    found[n++]=hex[(a>>4)&15];found[n++]=hex[a&15];found[n++]=' ';
+                }
+            }
+            found[n]=0;
+            IOLog("M147 touch: bus3 answering addresses: %s\n",found);
+        }
+    }
     uint8_t *id=goodixId,config[5]={};Result r=bus3.readRegister(0x14,0x8140,2,id,sizeof(goodixId));goodixResult=r;
     bool numeric=true;for(unsigned i=0;i<3;i++)numeric&=id[i]>='0' && id[i]<='9';
     IOLog("bbk touch: Goodix@14 status=%d id=%02x %02x %02x %02x version=%02x%02x\n",r,id[0],id[1],id[2],id[3],id[5],id[4]);
