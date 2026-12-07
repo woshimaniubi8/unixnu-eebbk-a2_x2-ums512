@@ -857,3 +857,40 @@ datamigrator 被杀 28 次（exec 钩子持续生效）
 panic = 0
 帧 = 12
 ```
+
+## 第 145 轮：最终版本落机验证（无诊断开销）
+
+```
+lines     = 8,756
+panic     = 0
+帧        = 12
+每帧      = 平均 8,952 µs（8.95 ms）  最大 9,306 µs
+>50 ms 帧 = 0 / 12
+ss-wait   = 0
+vsync     = armed with client hz=60
+```
+
+### 与基线最终对照
+
+| 指标 | 基线 | 最终 | 变化 |
+|---|---|---|---|
+| 启动期 eMMC 锁等待 | 121.2 s | 35–39 s | −70% |
+| 每帧平均 | 25,001 µs | 8,952 µs | −64% |
+| 每帧最大 | 211,268 µs | 9,306 µs | −96% |
+| >50 ms 的帧 | 3/12 | 0/12 | 消除 |
+| UI 死锁 | 8 进程等 owner=2563 | ss-wait = 0 | 解除 |
+| vsync | no client yet | armed | 启动 |
+
+最大帧 9.3 ms 仅为 60 fps 预算（16.7 ms）的 56%。
+
+### 交付配置（刷入参数）
+
+```
+bbk-wcn-fast-clock=1 bbk-vsync-freerun=1 bbk-dsi-flush=1 bbk-mali-clock=384
+bbk-aks-state=1 debug=0x144 serial=3 amfi_get_out_of_my_way=1 bbk-skip-rootauth=1
+sheng-gpu-addon=1 gpu-addon=1 vsync=60 bbk-sdhci-batch-blocks=512
+bbk-mali-system=1 bbk-mali-userspace=1 sheng-vsync=60
+```
+
+内核：`fix/trace-off-bf5`（bf52abf + 关 syscall 追踪 + RGhA 表 + datamigrator 掐断 + freerun 开关）
+注意：**不要**加 `bbk-ui-diagnostics=1`（每帧多花约 4.5 ms）。
