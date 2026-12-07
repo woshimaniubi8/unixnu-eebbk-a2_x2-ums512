@@ -590,7 +590,7 @@ bool NativeSprdPlatform::prepare() {
     if((mmio[3].read32(0)&0x3000)!=0x3000)return false;
     // Select the factory ext-26m parent, divide by one, before programming SCL.
     for(unsigned i=0;i<2;i++) {unsigned off=0x40+4*i;clockSaved[i]=mmio[6].read32(off);mmio[6].write32(off,clockSaved[i]&~0x703u);}
-    clockChanged=true;bus3.configure26000kHz400kHz();bus4.configure26000kHz400kHz();
+    clockChanged=true;bus3.configure26000kHz100kHz();bus4.configure26000kHz400kHz();
     IOLog("M108 i2c: ctl3=0x%x st3=0x%x div3=0x%x | ctl4=0x%x st4=0x%x div4=0x%x | apgate=0x%x\n",
           mmio[4].read32(0),mmio[4].read32(0x14),mmio[4].read32(0x20),
           mmio[5].read32(0),mmio[5].read32(0x14),mmio[5].read32(0x20),mmio[3].read32(0));

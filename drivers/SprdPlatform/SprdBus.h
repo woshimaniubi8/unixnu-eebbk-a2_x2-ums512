@@ -58,6 +58,18 @@ template<class IO> class I2c {
     IO &io;
 public:
     explicit I2c(IO &i):io(i) {}
+    // Some panels only answer with a slower bus after a cable swap, so expose
+    // the same configuration at 100 kHz.
+    void configure26000kHz100kHz() {
+        const uint32_t prescale=26000000/(4*100000)-1;
+        const uint32_t high=prescale*4/5,low=prescale*6/5;
+        io.write32(0,0x100|(15u<<16)|(4u<<12));
+        io.write32(0x20,(high<<16)|low);
+        io.write32(0x24,0); io.write32(0x28,15);
+        io.write32(0x2c,1);
+        io.write32(0x14,io.read32(0x14)&~6u);
+        io.write32(0,io.read32(0)|6u);
+    }
     void configure26000kHz400kHz() {
         const uint32_t prescale=26000000/(4*400000)-1;
         const uint32_t high=prescale*4/5,low=prescale*6/5;
