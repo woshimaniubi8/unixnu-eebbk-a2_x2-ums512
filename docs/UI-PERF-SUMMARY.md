@@ -1,5 +1,23 @@
 # UI 性能工作最终总结
 
+> **当前状态快照（最新一轮更新）**
+>
+> 设备配置：`bbk-wcn-fast-clock=1 bbk-vsync-freerun=1 bbk-dsi-flush=1 bbk-mali-clock=384 bbk-aks-state=1`
+> 内核分支：`fix/trace-off-bf5`，工件 `build/diag/m506-nodm/boot.bin`
+> （sha256 `DACAD300…D14356`），回滚刷 `m461-good/boot.bin`。
+>
+> | 指标 | 结果 |
+> |---|---|
+> | panic | 0 |
+> | 每帧合成 | 平均 8.95 ms / 最大 9.3 ms（基线 25.0 / 211 ms） |
+> | >50 ms 的帧 | 0 / 12（基线 3 / 12） |
+> | 启动期 eMMC 锁等待 | 35–39 s（基线 121.2 s） |
+> | UI 死锁 | 已解除（`ss-wait` 归零） |
+> | vsync | `armed with client hz=60` |
+> | 长按电源键出关机界面 | **未达成** —— 用户态从未收到任何输入事件 |
+>
+> 本文档按时间顺序记录，越往后越新；下面第一节是成果汇总，末尾是最新的排查记录。
+
 ## 一、达成并复现的成果
 
 | 指标 | 基线 | 当前 | 变化 | 复现次数 |
