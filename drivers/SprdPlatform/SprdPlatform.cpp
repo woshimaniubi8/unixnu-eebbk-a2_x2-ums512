@@ -592,6 +592,12 @@ bool NativeSprdPlatform::prepare() {
     if((mmio[3].read32(0)&0xffffu)!=0xffffu)return false;
     // Select the factory ext-26m parent, divide by one, before programming SCL.
     for(unsigned i=0;i<2;i++) {unsigned off=0x40+4*i;clockSaved[i]=mmio[6].read32(off);mmio[6].write32(off,clockSaved[i]&~0x703u);}
+    // Dump the clock-select window: if i2c3 is not at 0x40/0x44 its controller
+    // runs from an unconfigured parent and every transfer stalls in BUSY.
+    IOLog("M112 clk: 30=%x 34=%x 38=%x 3c=%x 40=%x 44=%x 48=%x 4c=%x 50=%x 54=%x\n",
+          mmio[6].read32(0x30),mmio[6].read32(0x34),mmio[6].read32(0x38),mmio[6].read32(0x3c),
+          mmio[6].read32(0x40),mmio[6].read32(0x44),mmio[6].read32(0x48),mmio[6].read32(0x4c),
+          mmio[6].read32(0x50),mmio[6].read32(0x54));
     clockChanged=true;bus3.configure26000kHz100kHz();bus4.configure26000kHz400kHz();
     IOLog("M108 i2c: ctl3=0x%x st3=0x%x div3=0x%x | ctl4=0x%x st4=0x%x div4=0x%x | apgate=0x%x\n",
           mmio[4].read32(0),mmio[4].read32(0x14),mmio[4].read32(0x20),
