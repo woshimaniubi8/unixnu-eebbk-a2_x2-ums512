@@ -5,6 +5,7 @@
 #pragma once
 // This header is shared with host-side tests that have no IOLog.
 #ifdef KERNEL
+#include <IOKit/IOLib.h>
 #define BBK_I2C_LOG(...) IOLog(__VA_ARGS__)
 #else
 #define BBK_I2C_LOG(...) do {} while (0)
