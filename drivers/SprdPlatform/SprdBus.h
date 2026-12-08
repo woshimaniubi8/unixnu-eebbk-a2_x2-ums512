@@ -98,6 +98,7 @@ public:
             const uint32_t status=io.read32(0x14);
             if(status&4) {
                 Result result=(status&2) ? Nack : Ok;
+                { static unsigned n=0; if(n<8){ n++; IOLog("M111 i2c: done addr=0x%x st=0x%x res=%d\n",address,status,(int)result); } }
                 if(result==Ok && read)for(size_t j=0;j<size;j++)data[j]=io.read8(0xc);
                 io.write32(0,io.read32(0)&~1u);
                 io.write32(0x14,io.read32(0x14)&~6u);
