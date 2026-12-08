@@ -324,14 +324,14 @@ class NativeSprdPlatform : public IOService {
     OSDeclareDefaultStructors(NativeSprdPlatform)
     IOMemoryMap *maps[7]={}; Registers mmio[7];
     RadioResources *radio=nullptr;
-    IOMemoryMap *touchPinMap=nullptr;Registers touchPinRegisters;
+    IOMemoryMap *touchPinMap=nullptr;Registers touchPinRegisters;IOMemoryMap *touchGpioMap=nullptr;Registers touchGpioRegisters;
     IOMemoryMap *fuelLockMap=nullptr;Registers fuelLockRegisters;
     FuelCalibration fuelCal;Result fuelCalibrationResult=Invalid;
     FuelCounterState fuelCounter;NativeSprdBattery *battery=nullptr;
     const char *capacityOrigin=nullptr;unsigned batteryFailures=0;
     bool batteryStarted=false,batteryRemovalSeen=false;
     IOPMrootDomain *sleepRoot=nullptr;IOPMDriverAssertionID pollingAssertion=kIOPMUndefinedDriverAssertionID;
-    TouchPins<Registers,Registers> touchPins{touchPinRegisters,mmio[1]};
+    TouchPins<Registers,Registers> touchPins{touchPinRegisters,touchGpioRegisters};
     IOWorkLoop *loop=nullptr;IOTimerEventSource *timer=nullptr;
     IOService *keys=nullptr,*touch=nullptr,*backlight=nullptr,*mali=nullptr;
     OSDictionary *touchPersonality=nullptr;
@@ -820,6 +820,11 @@ void NativeSprdPlatform::recoverTouchReset() {
     static unsigned attempts = 0;
     if (attempts >= 100000) return;   // effectively unlimited: keep probing
     attempts++;
+    // The touch reset and interrupt pads belong to gpio@32070000, not the AP
+    // gpio block at 0x32080000 that the rest of the driver uses.
+    if(!touchGpioMap){IODeviceMemory *gm=IODeviceMemory::withRange(0x32070000,0x10000);touchGpioMap=gm?gm->map(kIOMapInhibitCache):nullptr;OSSafeReleaseNULL(gm);}
+    if(!touchGpioMap){IOLog("M105 touch: gpio@32070000 map failed\n");return;}
+    touchGpioRegisters.base=(volatile uint8_t *)touchGpioMap->getVirtualAddress();
     IODeviceMemory *memory=IODeviceMemory::withRange(0x32450000,0x1000);
     touchPinMap=memory?memory->map(kIOMapAnywhere|kIOMapInhibitCache):nullptr;
     OSSafeReleaseNULL(memory);
