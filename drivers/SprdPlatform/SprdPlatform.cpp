@@ -818,7 +818,7 @@ void NativeSprdPlatform::recoverTouchReset() {
     // Keep retrying for the first couple of minutes: a panel that is reseated
     // or powered late must be picked up without a reflash.
     static unsigned attempts = 0;
-    if (attempts >= 24) return;
+    if (attempts >= 100000) return;   // effectively unlimited: keep probing
     attempts++;
     IODeviceMemory *memory=IODeviceMemory::withRange(0x32450000,0x1000);
     touchPinMap=memory?memory->map(kIOMapAnywhere|kIOMapInhibitCache):nullptr;
@@ -858,7 +858,9 @@ void NativeSprdPlatform::readTouch() {
 void NativeSprdPlatform::poll() {
     // Retry the touch bring-up every ~5 s for the first two minutes so a panel
     // that is reseated or powered late is picked up without a reflash.
-    if(!touchKind && !(ticks%500)) recoverTouchReset();
+    // Fast retries for the first two minutes, then one probe every 30 s so a
+    // cable reseated later is still picked up without a reboot.
+    if(!touchKind && (!(ticks%500) || !(ticks%3000))) recoverTouchReset();
     requirePollingPower();
     uint16_t raw=0;Result r=adi.read(0x280,raw);
     uint64_t nowNs=0;absolutetime_to_nanoseconds(mach_absolute_time(),&nowNs);
