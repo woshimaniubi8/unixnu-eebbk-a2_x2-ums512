@@ -55,6 +55,7 @@ public:
         output(1u<<17,true);pins.delay(6000);
         output(1u<<16,false);pins.delay(50000);
         bits(8,1u<<16,0);bits(0x28,1u<<16,1u<<16);
+        owned=false;   // let the watchdog issue the next pulse
         // The SDA3 offset is uncertain, so after the reset hand the whole
         // panel pad window back to the peripheral function and let the
         // controller see whichever pair belongs to i2c3.

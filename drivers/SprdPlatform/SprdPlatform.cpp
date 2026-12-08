@@ -834,7 +834,7 @@ void NativeSprdPlatform::recoverTouchReset() {
         mmio[1].read32(0x480),mmio[1].read32(0x488),mmio[1].read32(0x4a8),
         touchPinRegisters.read32(0x2b8),touchPinRegisters.read32(0x2bc),touchPinRegisters.read32(0x2c0),touchPinRegisters.read32(0x2c4));
     Result r=touchPins.resetToAddress14();
-    IOLog("M105 touch: factory reset result=%d gpio=0x%x\n",r,mmio[1].read32(0x480));
+    IOLog("M105 touch: factory reset result=%d gpio=0x%x\n",r,touchGpioRegisters.read32(0x480));
     // The controller needs time to boot its own firmware after the reset pulse
     // before it answers on 0x14; identify immediately reads the all-zero id.
     if(r==Ok) { IOSleep(120); identifyTouch(); }
