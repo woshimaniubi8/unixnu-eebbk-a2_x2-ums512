@@ -800,6 +800,17 @@ void NativeSprdPlatform::readTouch() {
     uint8_t status=0,raw[80]={};Result r=bus3.readRegister(0x14,0x814e,2,&status,1);
     if(r!=Ok){if(touchErrors++<8)IOLog("bbk touch: status read failed %d\n",r);return;}
     { static unsigned sn=0; if(sn<16){ sn++; IOLog("M143 touch: status=0x%x ready=%u\n",status,(status>>7)&1u); } }
+    // One-shot self test: push a synthetic contact through the same HID path so
+    // the delivery chain can be proven without a finger on the panel.
+    { static int phase=-1;
+      if(phase<0)phase=0;
+      if(phase<10){
+        SprdBus::Frame f={};
+        if(phase<6){f.count=1;f.contacts[0].id=0;f.contacts[0].x=(uint16_t)(touchW/2);f.contacts[0].y=(uint16_t)(touchH/2);}
+        IOReturn tr=sprd_hid_contacts(touch,&f,kA2PanelWidth,kA2PanelHeight);
+        IOLog("M144 touch: selftest phase=%d count=%u hid=0x%x\n",phase,f.count,(unsigned)tr);
+        phase++;
+      } }
     if(!(status&0x80))return;
     Frame rawFrame={},frame={};unsigned count=status&15;
     if(count<=10 && count)r=bus3.readRegister(0x14,0x814f,2,raw,count*8);
