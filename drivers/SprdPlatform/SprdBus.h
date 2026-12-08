@@ -3,13 +3,6 @@
 // gpio-pmic-eic-sprd.c and i2c-sprd.c (Spreadtrum 2017), checked against the
 // shipped EEBBK 4.14.193 driver. See README.md for the pinned source manifest.
 #pragma once
-// This header is shared with host-side tests that have no IOLog.
-#ifdef KERNEL
-#include <IOKit/IOLib.h>
-#define BBK_I2C_LOG(...) IOLog(__VA_ARGS__)
-#else
-#define BBK_I2C_LOG(...) do {} while (0)
-#endif
 #include <stdint.h>
 #include <stddef.h>
 
@@ -65,18 +58,6 @@ template<class IO> class I2c {
     IO &io;
 public:
     explicit I2c(IO &i):io(i) {}
-    // Some panels only answer with a slower bus after a cable swap, so expose
-    // the same configuration at 100 kHz.
-    void configure26000kHz100kHz() {
-        const uint32_t prescale=26000000/(4*100000)-1;
-        const uint32_t high=prescale*4/5,low=prescale*6/5;
-        io.write32(0,0x100|(15u<<16)|(4u<<12));
-        io.write32(0x20,(high<<16)|low);
-        io.write32(0x24,0); io.write32(0x28,15);
-        io.write32(0x2c,1);
-        io.write32(0x14,io.read32(0x14)&~6u);
-        io.write32(0,io.read32(0)|6u);
-    }
     void configure26000kHz400kHz() {
         const uint32_t prescale=26000000/(4*400000)-1;
         const uint32_t high=prescale*4/5,low=prescale*6/5;
@@ -101,11 +82,10 @@ public:
         io.write32(0,ctl);
         if(!read) for(size_t i=0;i<size;i++)io.write8(0x10,data[i]);
         io.write32(0,ctl|1);
-        for(unsigned i=0;i<20000;i++) {
+        for(unsigned i=0;i<5000;i++) {
             const uint32_t status=io.read32(0x14);
             if(status&4) {
                 Result result=(status&2) ? Nack : Ok;
-                { static unsigned n=0; if(n<8){ n++; BBK_I2C_LOG("M111 i2c: done addr=0x%x st=0x%x res=%d\n",address,status,(int)result); } }
                 if(result==Ok && read)for(size_t j=0;j<size;j++)data[j]=io.read8(0xc);
                 io.write32(0,io.read32(0)&~1u);
                 io.write32(0x14,io.read32(0x14)&~6u);
@@ -114,8 +94,6 @@ public:
             io.delay(10);
         }
         io.write32(0,io.read32(0)&~1u);
-        { static unsigned n=0; if(n<8){ n++; BBK_I2C_LOG("M110 i2c: timeout addr=0x%x ctl=0x%x st=0x%x div=0x%x\n",
-              address, io.read32(0), io.read32(0x14), io.read32(0x20)); } }
         io.write32(0x2c,1);
         return Timeout;
     }

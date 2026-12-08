@@ -324,14 +324,14 @@ class NativeSprdPlatform : public IOService {
     OSDeclareDefaultStructors(NativeSprdPlatform)
     IOMemoryMap *maps[7]={}; Registers mmio[7];
     RadioResources *radio=nullptr;
-    IOMemoryMap *touchPinMap=nullptr;Registers touchPinRegisters;IOMemoryMap *touchGpioMap=nullptr;Registers touchGpioRegisters;
+    IOMemoryMap *touchPinMap=nullptr;Registers touchPinRegisters;
     IOMemoryMap *fuelLockMap=nullptr;Registers fuelLockRegisters;
     FuelCalibration fuelCal;Result fuelCalibrationResult=Invalid;
     FuelCounterState fuelCounter;NativeSprdBattery *battery=nullptr;
     const char *capacityOrigin=nullptr;unsigned batteryFailures=0;
     bool batteryStarted=false,batteryRemovalSeen=false;
     IOPMrootDomain *sleepRoot=nullptr;IOPMDriverAssertionID pollingAssertion=kIOPMUndefinedDriverAssertionID;
-    TouchPins<Registers,Registers> touchPins{touchPinRegisters,touchGpioRegisters};
+    TouchPins<Registers,Registers> touchPins{touchPinRegisters,mmio[1]};
     IOWorkLoop *loop=nullptr;IOTimerEventSource *timer=nullptr;
     IOService *keys=nullptr,*touch=nullptr,*backlight=nullptr,*mali=nullptr;
     OSDictionary *touchPersonality=nullptr;
@@ -360,7 +360,7 @@ void NativeSprdPlatform::identifyRadioGpu() {
     // Run before this service starts its polling timer. ADI transactions share
     // the platform's existing controller owner; no second ADI worker is added.
     IOMemoryMap *m[5]={};Registers r[5];
-    const uint64_t physical[5]={0x71200000,0x32080000,0x327e0000,0x60100000,0x70600000};
+    const uint64_t physical[5]={0x71200000,0x32080000,0x327e0000,0x60100000,0x60000000};
     bool mapped=true;
     for(unsigned i=0;i<5;i++){
         IODeviceMemory *d=IODeviceMemory::withRange(physical[i],i==4?0x100000:0x1000);
@@ -586,22 +586,11 @@ bool NativeSprdPlatform::prepare() {
         if(aonAdded[i])mmio[2].write32(0x1000+off,aonAdded[i]);
         if((mmio[2].read32(off)&mask)!=mask)return false;
     }
-    // The gate bit for i2c3 is not documented; open every AP_APB gate so a
-    // mis-numbered bit cannot leave the controller without a clock.
-    apAdded=(~mmio[3].read32(0))&0xffffu;if(apAdded)mmio[3].write32(0x1000,apAdded);
-    if((mmio[3].read32(0)&0xffffu)!=0xffffu)return false;
+    apAdded=(~mmio[3].read32(0))&0x3000;if(apAdded)mmio[3].write32(0x1000,apAdded);
+    if((mmio[3].read32(0)&0x3000)!=0x3000)return false;
     // Select the factory ext-26m parent, divide by one, before programming SCL.
     for(unsigned i=0;i<2;i++) {unsigned off=0x40+4*i;clockSaved[i]=mmio[6].read32(off);mmio[6].write32(off,clockSaved[i]&~0x703u);}
-    // Dump the clock-select window: if i2c3 is not at 0x40/0x44 its controller
-    // runs from an unconfigured parent and every transfer stalls in BUSY.
-    IOLog("M112 clk: 30=%x 34=%x 38=%x 3c=%x 40=%x 44=%x 48=%x 4c=%x 50=%x 54=%x\n",
-          mmio[6].read32(0x30),mmio[6].read32(0x34),mmio[6].read32(0x38),mmio[6].read32(0x3c),
-          mmio[6].read32(0x40),mmio[6].read32(0x44),mmio[6].read32(0x48),mmio[6].read32(0x4c),
-          mmio[6].read32(0x50),mmio[6].read32(0x54));
-    clockChanged=true;bus3.configure26000kHz100kHz();bus4.configure26000kHz400kHz();
-    IOLog("M108 i2c: ctl3=0x%x st3=0x%x div3=0x%x | ctl4=0x%x st4=0x%x div4=0x%x | apgate=0x%x\n",
-          mmio[4].read32(0),mmio[4].read32(0x14),mmio[4].read32(0x20),
-          mmio[5].read32(0),mmio[5].read32(0x14),mmio[5].read32(0x20),mmio[3].read32(0));
+    clockChanged=true;bus3.configure26000kHz400kHz();bus4.configure26000kHz400kHz();
     const unsigned bank=7*0x80,mask=1u<<12; // Factory volume-down GPIO124.
     gpioSaved[0]=mmio[1].read32(bank+4);gpioSaved[1]=mmio[1].read32(bank+8);gpioSaved[2]=mmio[1].read32(bank+0x28);
     mmio[1].write32(bank+4,gpioSaved[0]|mask);mmio[1].write32(bank+8,gpioSaved[1]&~mask);mmio[1].write32(bank+0x28,gpioSaved[2]|mask);gpioChanged=true;
@@ -767,28 +756,11 @@ void NativeSprdPlatform::requirePollingPower() {
     else if(ticks<6000)IOLog("M106 power: PM assertion pending root=%p tick=%u\n",sleepRoot,ticks);
 }
 void NativeSprdPlatform::identifyTouch() {
-    // Probe only the documented address; a full sweep blocks the boot path.
-    uint8_t *id=goodixId,config[5]={};
-    bool useBus4=false;
-    Result r=bus3.readRegister(0x14,0x8140,2,id,sizeof(goodixId));
+    uint8_t *id=goodixId,config[5]={};Result r=bus3.readRegister(0x14,0x8140,2,id,sizeof(goodixId));goodixResult=r;
     bool numeric=true;for(unsigned i=0;i<3;i++)numeric&=id[i]>='0' && id[i]<='9';
-    if(!numeric) {
-        uint8_t alt[6]={};
-        Result r4=bus4.readRegister(0x14,0x8140,2,alt,sizeof(alt));
-        bool altNumeric=true;for(unsigned i=0;i<3;i++)altNumeric&=alt[i]>='0' && alt[i]<='9';
-        IOLog("bbk touch: Goodix@14 bus4 status=%d id=%02x %02x %02x %02x\n",r4,alt[0],alt[1],alt[2],alt[3]);
-        if(altNumeric) { memcpy(goodixId,alt,sizeof(alt)); r=r4; numeric=true; useBus4=true; }
-    }
-    goodixResult=r;
     IOLog("bbk touch: Goodix@14 status=%d id=%02x %02x %02x %02x version=%02x%02x\n",r,id[0],id[1],id[2],id[3],id[5],id[4]);
-    { uint8_t a=0,b=0,c2=0,d=0;
-      // GT9xx answers on 0x14 when INT is high at reset release and on 0x5D when
-      // it is low, so probe both on both buses before giving up.
-      IOLog("M180 touch: bus3 0x14=%d 0x5d=%d | bus4 0x14=%d 0x5d=%d",
-            bus3.readRegister(0x14,0x8140,2,&a,1), bus3.readRegister(0x5d,0x8140,2,&b,1),
-            bus4.readRegister(0x14,0x8140,2,&c2,1), bus4.readRegister(0x5d,0x8140,2,&d,1)); }
     if(r==Ok && numeric) {
-        r=(useBus4?bus4:bus3).readRegister(0x14,0x8047,2,config,sizeof(config));
+        r=bus3.readRegister(0x14,0x8047,2,config,sizeof(config));
         goodixConfigResult=r;
         unsigned w=config[1]|((unsigned)config[2]<<8),h=config[3]|((unsigned)config[4]<<8);
         if(r==Ok && w==kA2TouchRawWidth && h==kA2TouchRawHeight) {
@@ -808,23 +780,9 @@ void NativeSprdPlatform::identifyTouch() {
     setProperty("TouchControllerIdentified",false);
 }
 void NativeSprdPlatform::recoverTouchReset() {
-    // Reset the two factory touch candidates when they NACK, or when they ACK
-    // but answer with an all-zero identity: a controller held in reset with its
-    // rails up still acknowledges on the bus, so a pure NACK test never fires
-    // and the panel stays unidentified for the whole boot.
-    // The panel stays in reset until this pulse is issued, and while it is in
-    // reset every probe fails, so the reset must not be gated on the probe
-    // result: do it once unconditionally, then identify what answered.
-    // Keep retrying for the first couple of minutes: a panel that is reseated
-    // or powered late must be picked up without a reflash.
-    static unsigned attempts = 0;
-    if (attempts >= 100000) return;   // effectively unlimited: keep probing
-    attempts++;
-    // The touch reset and interrupt pads belong to gpio@32070000, not the AP
-    // gpio block at 0x32080000 that the rest of the driver uses.
-    if(!touchGpioMap){IODeviceMemory *gm=IODeviceMemory::withRange(0x32070000,0x10000);touchGpioMap=gm?gm->map(kIOMapInhibitCache):nullptr;OSSafeReleaseNULL(gm);}
-    if(!touchGpioMap){IOLog("M105 touch: gpio@32070000 map failed\n");return;}
-    touchGpioRegisters.base=(volatile uint8_t *)touchGpioMap->getVirtualAddress();
+    // Reset only the two factory touch candidates after both addresses NACK.
+    // A responding controller keeps its firmware configuration and state.
+    if(goodixResult!=Nack || ftsResult[0]!=Nack || ftsResult[1]!=Nack || ftsResult[2]!=Nack)return;
     IODeviceMemory *memory=IODeviceMemory::withRange(0x32450000,0x1000);
     touchPinMap=memory?memory->map(kIOMapAnywhere|kIOMapInhibitCache):nullptr;
     OSSafeReleaseNULL(memory);
@@ -834,10 +792,8 @@ void NativeSprdPlatform::recoverTouchReset() {
         mmio[1].read32(0x480),mmio[1].read32(0x488),mmio[1].read32(0x4a8),
         touchPinRegisters.read32(0x2b8),touchPinRegisters.read32(0x2bc),touchPinRegisters.read32(0x2c0),touchPinRegisters.read32(0x2c4));
     Result r=touchPins.resetToAddress14();
-    IOLog("M105 touch: factory reset result=%d gpio=0x%x\n",r,touchGpioRegisters.read32(0x480));
-    // The controller needs time to boot its own firmware after the reset pulse
-    // before it answers on 0x14; identify immediately reads the all-zero id.
-    if(r==Ok) { IOSleep(120); identifyTouch(); }
+    IOLog("M105 touch: factory reset result=%d gpio=0x%x\n",r,mmio[1].read32(0x480));
+    if(r==Ok)identifyTouch();
 }
 void NativeSprdPlatform::readTouch() {
     if(!touch || touchKind!=1)return;
@@ -861,11 +817,6 @@ void NativeSprdPlatform::readTouch() {
     lastFrame=frame;touchReports++;
 }
 void NativeSprdPlatform::poll() {
-    // Retry the touch bring-up every ~5 s for the first two minutes so a panel
-    // that is reseated or powered late is picked up without a reflash.
-    // Fast retries for the first two minutes, then one probe every 30 s so a
-    // cable reseated later is still picked up without a reboot.
-    if(!touchKind && (!(ticks%500) || !(ticks%3000))) recoverTouchReset();
     requirePollingPower();
     uint16_t raw=0;Result r=adi.read(0x280,raw);
     uint64_t nowNs=0;absolutetime_to_nanoseconds(mach_absolute_time(),&nowNs);
