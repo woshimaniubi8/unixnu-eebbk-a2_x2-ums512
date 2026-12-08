@@ -2501,3 +2501,48 @@ for (unsigned o = 0x280; o <= 0x2e0; o += 4)
 
 **i2c3 的 SDA/SCL 硬件故障**：线断、短路、座子虚接，或面板触摸模块损坏。
 软件侧已无任何未验证环节。
+
+## 第 71–75 轮：**刷机通道恢复 + 触摸链路确认**
+
+### 一、刷机问题已解决
+
+`custom_exec_no_verify_3ee8.bin` 丢失导致 `exec_addr 0x3ee8` 无法使用。
+**解决办法：改用 `T610_深刷工具` 的签名版 FDL，完全不需要 exec_addr。**
+
+```
+工具: D:\shuaji_tools\T610_深刷工具\spd_dump.exe  (ver:218)
+FDL:  fdl1-sign.bin / fdl2-sign.bin  （已签名，BROM 直接接受）
+
+spd_dump --wait 9999 fdl fdl1-sign.bin 0x5500 fdl fdl2-sign.bin 0x9efffe00 \
+         exec write_part boot <boot.bin> reset
+```
+
+实测输出：
+
+```
+Successfully connected to port: 6
+Write Part Done: boot, target: 0x2300000, written: 0x2300000
+```
+
+**这是后续刷机的标准做法。**
+
+### 二、触摸链路已确认（重要）
+
+串口实测（原始触摸代码 + 硬件修复后）：
+
+```
+bbk touch: Goodix@14 status=0 id=39 31 31 30 version=5023    ← GT9110 识别成功
+bbk input: touch HID published kind=1 dimensions=1200x1920     ← 触摸 HID 已发布
+bbk input: HID event driver attached kind=touch                  ← 驱动挂载
+M146 touch: measured transform raw=1920x1200 panel=1200x1920 x=1199-y y=x
+M146 touch: contacts=0 raw=0,0 panel=0,0 hid=0x0               ← 报告构造成功
+```
+
+**结论：原始触摸代码是正确的，之前的故障是排线/座子接触问题。**
+我之前判断的"I2C 基址错"（0x60000000 → 0x70600000）是误判，
+已全部撤销，代码恢复原始状态。
+
+### 三、待验证
+
+触点上报（`contacts≥1`）需要实际手指触摸才能触发，
+需串口在线观察 `M146 touch: contacts=N`。
