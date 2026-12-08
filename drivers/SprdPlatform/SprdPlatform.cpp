@@ -775,10 +775,12 @@ void NativeSprdPlatform::identifyTouch() {
     }
     goodixResult=r;
     IOLog("bbk touch: Goodix@14 status=%d id=%02x %02x %02x %02x version=%02x%02x\n",r,id[0],id[1],id[2],id[3],id[5],id[4]);
-    { uint8_t t20=0,t53=0;
-      IOLog("M180 touch: bus3 0x20=%d 0x53=%d | bus4 0x20=%d 0x53=%d",
-            bus3.readRegister(0x20,0,1,&t20,1), bus3.readRegister(0x53,0,1,&t53,1),
-            bus4.readRegister(0x20,0,1,&t20,1), bus4.readRegister(0x53,0,1,&t53,1)); }
+    { uint8_t a=0,b=0,c2=0,d=0;
+      // GT9xx answers on 0x14 when INT is high at reset release and on 0x5D when
+      // it is low, so probe both on both buses before giving up.
+      IOLog("M180 touch: bus3 0x14=%d 0x5d=%d | bus4 0x14=%d 0x5d=%d",
+            bus3.readRegister(0x14,0x8140,2,&a,1), bus3.readRegister(0x5d,0x8140,2,&b,1),
+            bus4.readRegister(0x14,0x8140,2,&c2,1), bus4.readRegister(0x5d,0x8140,2,&d,1)); }
     if(r==Ok && numeric) {
         r=(useBus4?bus4:bus3).readRegister(0x14,0x8047,2,config,sizeof(config));
         goodixConfigResult=r;
