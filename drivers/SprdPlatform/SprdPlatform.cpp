@@ -799,6 +799,7 @@ void NativeSprdPlatform::readTouch() {
     if(!touch || touchKind!=1)return;
     uint8_t status=0,raw[80]={};Result r=bus3.readRegister(0x14,0x814e,2,&status,1);
     if(r!=Ok){if(touchErrors++<8)IOLog("bbk touch: status read failed %d\n",r);return;}
+    { static unsigned sn=0; if(sn<16){ sn++; IOLog("M143 touch: status=0x%x ready=%u\n",status,(status>>7)&1u); } }
     if(!(status&0x80))return;
     Frame rawFrame={},frame={};unsigned count=status&15;
     if(count<=10 && count)r=bus3.readRegister(0x14,0x814f,2,raw,count*8);
