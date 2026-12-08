@@ -3,6 +3,12 @@
 // gpio-pmic-eic-sprd.c and i2c-sprd.c (Spreadtrum 2017), checked against the
 // shipped EEBBK 4.14.193 driver. See README.md for the pinned source manifest.
 #pragma once
+// This header is shared with host-side tests that have no IOLog.
+#ifdef KERNEL
+#define BBK_I2C_LOG(...) IOLog(__VA_ARGS__)
+#else
+#define BBK_I2C_LOG(...) do {} while (0)
+#endif
 #include <stdint.h>
 #include <stddef.h>
 
@@ -98,7 +104,7 @@ public:
             const uint32_t status=io.read32(0x14);
             if(status&4) {
                 Result result=(status&2) ? Nack : Ok;
-                { static unsigned n=0; if(n<8){ n++; IOLog("M111 i2c: done addr=0x%x st=0x%x res=%d\n",address,status,(int)result); } }
+                { static unsigned n=0; if(n<8){ n++; BBK_I2C_LOG("M111 i2c: done addr=0x%x st=0x%x res=%d\n",address,status,(int)result); } }
                 if(result==Ok && read)for(size_t j=0;j<size;j++)data[j]=io.read8(0xc);
                 io.write32(0,io.read32(0)&~1u);
                 io.write32(0x14,io.read32(0x14)&~6u);
@@ -107,7 +113,7 @@ public:
             io.delay(10);
         }
         io.write32(0,io.read32(0)&~1u);
-        { static unsigned n=0; if(n<8){ n++; IOLog("M110 i2c: timeout addr=0x%x ctl=0x%x st=0x%x div=0x%x\n",
+        { static unsigned n=0; if(n<8){ n++; BBK_I2C_LOG("M110 i2c: timeout addr=0x%x ctl=0x%x st=0x%x div=0x%x\n",
               address, io.read32(0), io.read32(0x14), io.read32(0x20)); } }
         io.write32(0x2c,1);
         return Timeout;
