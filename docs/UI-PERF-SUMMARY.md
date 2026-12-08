@@ -2594,3 +2594,34 @@ spd_dump --wait 9999 fdl fdl1-sign.bin 0x5500 fdl fdl2-sign.bin 0x9efffe00 \
          exec write_part boot <boot.bin> reset
 ```
 使用 `D:\shuaji_tools\T610_深刷工具`（签名 FDL，不需要 BROM 漏洞利用文件）。
+
+## 刷机方法更正（重要）
+
+`fdl1-sign.bin` 与包里的 `fdl1-dl.bin` **是同一个文件**（sha256 `60F943E074A5B65E…`，59,684 字节），
+`fdl2-sign.bin` 与 `fdl2-dl.bin` 同样一致（sha256 `0BAF7970292D577B…`，856,084 字节）。
+
+也就是说：**原厂 FDL 本来就是签名版，根本不需要 `exec_addr` 和那个丢失的漏洞利用文件。**
+
+### 正确的刷机命令
+
+用 **v218 的 spd_dump**（`D:\shuaji_tools\T610_深刷工具\spd_dump.exe`），
+配包里原有的 `fdl1-dl.bin` / `fdl2-dl.bin`：
+
+```
+spd_dump --wait 9999 \
+  fdl fdl1-dl.bin 0x5500 \
+  fdl fdl2-dl.bin 0x9efffe00 \
+  exec write_part boot <boot.bin> reset
+```
+
+**不要加 `exec_addr 0x3ee8`。**
+
+### 之前为什么失败
+
+| 尝试 | 结果 | 原因 |
+|---|---|---|
+| v208 + `exec_addr 0x3ee8` | 失败 | 缺 `custom_exec_no_verify_3ee8.bin` |
+| v208 + 无 `exec_addr` | `unexpected response (0x0089)` | **工具版本太旧** |
+| v218 + 无 `exec_addr` | ✅ `Write Part Done` | 正确做法 |
+
+**关键在 spd_dump 版本（v218），不在 FDL 文件。**
