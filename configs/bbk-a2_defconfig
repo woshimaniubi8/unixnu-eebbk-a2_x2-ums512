@@ -42,7 +42,7 @@ CONFIG_XNU_NATIVE_RAM_BLOCK=y
 CONFIG_XNU_OWNER_DATA_MOUNT=y
 # The Data volume now lives inside the OS window's own APFS container (role D,
 # built on the local macOS box), which is the form usermanagerd accepts.
-CONFIG_XNU_OWNER_DATA_VOLUME_UUID="A2A2A2A2-1111-2222-3333-444444444444"
+CONFIG_XNU_OWNER_DATA_VOLUME_UUID="491012DB-64E6-4248-8439-54D3B749D5EF"
 
 # Offline-owner dyld shared cache path (milestone 8).
 #
