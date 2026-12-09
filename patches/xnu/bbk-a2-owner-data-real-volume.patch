@@ -32,10 +32,9 @@
  #else
  	device = mdevlookup(0);
  	if (device == NODEV || mdevgetrange(0, &base, &size) || base < VM_MIN_KERNEL_ADDRESS ||
-@@ -7575,6 +7586,23 @@
+@@ -7575,6 +7586,22 @@
  	    (error = copyout(payload, request.data, sizeof(payload)))) goto done;
  	native_owner_data_stage = 2;
-+	printf("bbk data: mount spec=%s device=%d\n", spec, (int)device);
  	error = mount(p, &request, &result);
 +	if (error && bbk_real_volume) {
 +	printf("bbk data: real volume mount failed error=%d, falling back to ram block\n", error);
