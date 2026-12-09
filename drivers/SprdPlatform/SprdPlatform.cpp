@@ -19,6 +19,7 @@
 #include <libkern/libkern.h>
 #include <mach/kmod.h>
 #include <pexpert/pexpert.h>
+#include <sys/reboot.h>
 #include "SprdBus.h"
 #include "SprdBacklight.h"
 #include "SprdHomeButton.h"
