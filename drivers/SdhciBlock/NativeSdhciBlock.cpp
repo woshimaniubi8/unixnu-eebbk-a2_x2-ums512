@@ -1223,7 +1223,7 @@ IOReturn NativeSdhciBlock::doAsyncReadWrite(IOMemoryDescriptor *buffer, UInt64 b
         const uint32_t blocksNow = static_cast<uint32_t>(remainingBlocks < batchBlocks ? remainingBlocks : batchBlocks);
         const uint32_t bytesNow = blocksNow * kBlockBytes;
           const bool ioOk = isWrite
-              ? (buffer->readBytes(actual, sectorData(), bytesNow) == bytesNow &&
+              ? (buffer->readBytes(actual, const_cast<uint8_t *>(sectorData()), bytesNow) == bytesNow &&
                  writeBlocks(partitionFirstLba + block + actual / kBlockBytes, blocksNow))
               : (readBlocks(partitionFirstLba + block + actual / kBlockBytes, blocksNow) &&
                  buffer->writeBytes(actual, sectorData(), bytesNow) == bytesNow);
