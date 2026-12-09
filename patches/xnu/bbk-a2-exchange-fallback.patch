@@ -6,8 +6,8 @@
 +	if (error == EOPNOTSUPP) {
 +		/* APFS implements no atomic exchange on this board.  An atomic write
 +		 * only needs the source to replace the target, so rename it over. */
-+		error = vn_rename(fnd.ni_dvp, &fvp, &fnd.ni_cnd, &fnd.ni_vap,
-+		    snd.ni_dvp, &svp, &snd.ni_cnd, &snd.ni_vap, 0, ctx);
++		error = vn_rename(fnd.ni_dvp, &fvp, &fnd.ni_cnd, NULL,
++		    snd.ni_dvp, &svp, &snd.ni_cnd, NULL, 0, ctx);
 +	}
  
  	if (error == 0) {
