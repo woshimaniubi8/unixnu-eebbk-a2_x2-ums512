@@ -186,6 +186,7 @@ constexpr uint32_t kDefaultReadBlocks  = 64;
 constexpr uint32_t kTransferBytes      = kMaxReadBlocks * kBlockBytes;
 constexpr uint32_t kCommandDataPresent = 0x003A0000U;  // RESP_48 | CRC | index | data
 constexpr uint32_t kTransferModeRead   = 0x0011U;      // DMA enable + data read
+constexpr uint32_t kTransferModeWrite  = 0x0010U;      // DMA enable + data write
 
 constexpr uintptr_t kCacheLineBytes = 64;
 
@@ -267,7 +268,7 @@ public:
     }
     IOReturn reportWriteProtection(bool *value) override
     {
-        *value = true;
+        *value = false;
         return kIOReturnSuccess;
     }
     IOReturn doSynchronizeCache() override { return online ? kIOReturnSuccess : kIOReturnNotReady; }
@@ -300,6 +301,7 @@ private:
     uint64_t userdataBlocks = 0;       // sectors of the userdata partition
     bool windowPublished = false;      // publishing the SHNGROOT OS window
     bool online = false;
+    bool transferWrite = false;   // next data command moves data card<-host
     bool ownsDevice = false;
     uint32_t lastStatus = 0;
     uint32_t lastPresentState = 0;
@@ -360,6 +362,7 @@ private:
     bool switchBusWidthLocked(uint32_t width);
     bool dataCommandLocked(uint32_t commandIndex, uint64_t argument, uint32_t blocks);
     bool readSector(uint64_t emmcLba);
+    bool writeBlocks(uint64_t emmcLba, uint32_t blocks);
     bool readBlocks(uint64_t emmcLba, uint32_t blocks);
     bool verifyMultiBlock();
     bool readExtCsd();
@@ -597,7 +600,7 @@ bool NativeSdhciBlock::dataCommandLocked(uint32_t commandIndex, uint64_t argumen
                                                    transferPhysical, blocks);
     if (!descriptors) return false;
     cacheClean(descriptor, descriptors * kBbkAdmaWordsPerDescriptor * sizeof(uint32_t));
-    cacheInvalidate(data, transferBytes);
+    if (transferWrite) cacheClean(data, transferBytes); else cacheInvalidate(data, transferBytes);
 
     // Stock sdhcr11_prepare_data: select the vendor ADMA engine, ADMA2 with
     // 64-bit descriptors, and clear the vendor bit that forces 32-bit mode.
@@ -640,7 +643,7 @@ bool NativeSdhciBlock::dataCommandLocked(uint32_t commandIndex, uint64_t argumen
     dmaBarrier();
 
     // eMMC uses CMD23's predefined count, not the SD AUTO_CMD12 policy.
-    const uint32_t mode = kTransferModeRead | (blocks > 1 ? 0x22U : 0U);
+    const uint32_t mode = (transferWrite ? kTransferModeWrite : kTransferModeRead) | (blocks > 1 ? 0x22U : 0U);
     write32(kTransferMode, ((commandIndex & 0x3FU) << 24) | kCommandDataPresent | mode);
     if (traceSampled() || verbose) {
         IOLog("NativeSdhciBlock: cmd%u issued lba=0x%llx ps=0x%08x idx=%u\n", commandIndex, argument,
@@ -737,6 +740,14 @@ bool NativeSdhciBlock::readSector(uint64_t emmcLba)
     return true;
 }
 
+bool NativeSdhciBlock::writeBlocks(uint64_t emmcLba, uint32_t blocks)
+{
+    if (!blocks || blocks > kBbkAdmaMaximumBlocks) return false;
+    transferWrite = true;
+    const bool ok = dataCommand(blocks > 1 ? 25U : 24U, emmcLba, blocks);
+    transferWrite = false;
+    return ok;
+}
 bool NativeSdhciBlock::readBlocks(uint64_t lba, uint32_t blocks)
 {
     const uint64_t bbkStart = mach_absolute_time();
@@ -1163,7 +1174,8 @@ IOReturn NativeSdhciBlock::doAsyncReadWrite(IOMemoryDescriptor *buffer, UInt64 b
         buffer->getLength() < count * kBlockBytes) {
         return kIOReturnBadArgument;
     }
-    if (buffer->getDirection() != kIODirectionIn) {
+    const bool isWrite = (buffer->getDirection() == kIODirectionOut);
+    if (!isWrite && buffer->getDirection() != kIODirectionIn) {
         return kIOReturnNotWritable;
     }
     uint64_t actual = 0;
@@ -1210,23 +1222,20 @@ IOReturn NativeSdhciBlock::doAsyncReadWrite(IOMemoryDescriptor *buffer, UInt64 b
         const uint64_t remainingBlocks = (count * kBlockBytes - actual) / kBlockBytes;
         const uint32_t blocksNow = static_cast<uint32_t>(remainingBlocks < batchBlocks ? remainingBlocks : batchBlocks);
         const uint32_t bytesNow = blocksNow * kBlockBytes;
-        if (!readBlocks(partitionFirstLba + block + actual / kBlockBytes, blocksNow)) {
-            if (trace) {
-                IOLog("NativeSdhciBlock: req %s readSector failed lba=0x%llx\n",
-                      windowName, partitionFirstLba + block + actual / kBlockBytes);
-            }
-            result = kIOReturnIOError;
-            break;
-        }
-        if (buffer->writeBytes(actual, sectorData(), bytesNow) != bytesNow) {
-            if (trace) {
-                IOLog("NativeSdhciBlock: req %s writeBytes failed at 0x%llx\n",
-                      windowName, actual);
-            }
-            result = kIOReturnIOError;
-            break;
-        }
-        actual += bytesNow;
+          const bool ioOk = isWrite
+              ? (buffer->readBytes(actual, sectorData(), bytesNow) == bytesNow &&
+                 writeBlocks(partitionFirstLba + block + actual / kBlockBytes, blocksNow))
+              : (readBlocks(partitionFirstLba + block + actual / kBlockBytes, blocksNow) &&
+                 buffer->writeBytes(actual, sectorData(), bytesNow) == bytesNow);
+          if (!ioOk) {
+              if (trace) {
+                  IOLog("NativeSdhciBlock: req %s io failed lba=0x%llx at 0x%llx\n",
+                        windowName, partitionFirstLba + block + actual / kBlockBytes, actual);
+              }
+              result = kIOReturnIOError;
+              break;
+          }
+          actual += bytesNow;
         if (trace && actual >= nextProgress) {
             IOLog("NativeSdhciBlock: req %s progress 0x%llx/0x%llx\n",
                   windowName, actual, count * kBlockBytes);
