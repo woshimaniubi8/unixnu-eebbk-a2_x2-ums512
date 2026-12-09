@@ -32,12 +32,12 @@
  #else
  	device = mdevlookup(0);
  	if (device == NODEV || mdevgetrange(0, &base, &size) || base < VM_MIN_KERNEL_ADDRESS ||
-@@ -7575,6 +7586,21 @@
+@@ -7575,6 +7586,22 @@
  	    (error = copyout(payload, request.data, sizeof(payload)))) goto done;
  	native_owner_data_stage = 2;
  	error = mount(p, &request, &result);
 +	if (error && bbk_real_volume) {
-		printf("bbk data: real volume mount failed error=%d, falling back to ram block\n", error);
+	+	printf("bbk data: real volume mount failed error=%d, falling back to ram block\n", error);
 +		/* The real volume resolved but would not mount: retry with the
 +		 * RamBlock seed, which keeps its own volume UUID. */
 +		bbk_real_volume = 0;
