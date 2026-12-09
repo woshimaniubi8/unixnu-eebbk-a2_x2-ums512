@@ -1,6 +1,6 @@
 --- a/bsd/vfs/vfs_syscalls.c
 +++ b/bsd/vfs/vfs_syscalls.c
-@@ -9430,5 +9430,14 @@
+@@ -9430,5 +9430,15 @@
  	error = vn_rename(fdvp, &fvp, &fromnd->ni_cnd, fvap,
  	    tdvp, &tvp, &tond->ni_cnd, tvap,
  	    flags, ctx);
@@ -12,6 +12,7 @@
 +		error = vn_rename(fdvp, &fvp, &fromnd->ni_cnd, fvap,
 +		    tdvp, &tvp, &tond->ni_cnd, tvap,
 +		    flags, ctx);
++		printf("bbk rename: swap fallback -> %d\n", error);
 +	}
  
  	if (holding_mntlock) {
