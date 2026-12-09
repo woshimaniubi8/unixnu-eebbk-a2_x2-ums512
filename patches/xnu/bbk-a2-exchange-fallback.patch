@@ -1,0 +1,12 @@
+--- a/bsd/vfs/vfs_syscalls.c
++++ b/bsd/vfs/vfs_syscalls.c
+@@ -10939,4 +10939,9 @@
+ 	/* Ok, make the call */
+ 	error = VNOP_EXCHANGE(fvp, svp, 0, ctx);
++	if (error == EOPNOTSUPP) {
++		/* APFS implements no atomic exchange on this board.  An atomic write
++		 * only needs the source to replace the target, so rename it over. */
++		error = VNOP_RENAME(fvp, fvp->v_name, svp, svp->v_name, 0, ctx);
++	}
+ 
+ 	if (error == 0) {
