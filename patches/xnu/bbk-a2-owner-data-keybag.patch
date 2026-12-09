@@ -36,10 +36,9 @@
  static void
  native_gpu_addon_install(proc_t p, user_addr_t scratch)
  {
-@@ -8268,3 +8296,6 @@
- 	if (error) goto done;
-+	/* The stock Data volume has no session keybag, which is exactly the state
-+	 * usermanagerd treats as a failed session load. */
+@@ -8290,2 +8290,5 @@
++	/* The stock Data volume carries no session keybag, which is exactly the
++	 * state usermanagerd treats as a failed session load. */
 +	if (bbk_real_volume) native_owner_data_keybag(p, scratch);
  	native_owner_data_stage = 3;
  	error = vnode_lookup("/private/var", 0, &data_root, vfs_context_current());
