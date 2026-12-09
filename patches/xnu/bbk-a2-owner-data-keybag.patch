@@ -1,6 +1,6 @@
 --- a/bsd/kern/kern_exec.c
 +++ b/bsd/kern/kern_exec.c
-@@ -7640,5 +7640,33 @@
+@@ -7640,5 +7640,35 @@
  	return 0;
  }
 +/* usermanagerd reports "diskLoadUserSessions failed" and never creates a user
