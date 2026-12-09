@@ -264,6 +264,13 @@ public:
         case kSelWrapKey: rc = wrapKey(args); break;
         case kSelUnwrapKey: rc = unwrapKey(args); break;
         case kSelBagUuid: rc = bagUuid(args); break;
+          // 125/127 are the two halves of the identity migration the update-install
+          // path runs; there is no keybag to move on this board, so report that the
+          // migration finished instead of failing the whole boot task.
+          case 125: case 127:
+              args->scalarOutputCount = 0;
+              rc = kIOReturnSuccess;
+              break;
         case kSelGeneration:
             if (args->scalarInputCount != 2 || !args->scalarOutput || args->scalarOutputCount != 1) { rc = kIOReturnBadArgument; break; }
             args->scalarOutput[0] = 0;
