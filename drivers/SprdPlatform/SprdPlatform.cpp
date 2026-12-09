@@ -847,7 +847,7 @@ void NativeSprdPlatform::poll() {
                   else if (nowMs - powerDownSince >= 6000) {
                       powerDownSince = 0;
                       IOLog("bbk keys: power held, powering off tick=%u\n", ticks);
-                      PE_halt_restart(RB_POWEROFF);
+                      PE_halt_restart(0x4000);   /* RB_POWEROFF */
                   }
               } else {
                   powerDownSince = 0;
