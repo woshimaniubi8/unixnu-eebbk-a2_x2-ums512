@@ -37,7 +37,7 @@
  	native_owner_data_stage = 2;
  	error = mount(p, &request, &result);
 +	if (error && bbk_real_volume) {
-	+	printf("bbk data: real volume mount failed error=%d, falling back to ram block\n", error);
++	printf("bbk data: real volume mount failed error=%d, falling back to ram block\n", error);
 +		/* The real volume resolved but would not mount: retry with the
 +		 * RamBlock seed, which keeps its own volume UUID. */
 +		bbk_real_volume = 0;
