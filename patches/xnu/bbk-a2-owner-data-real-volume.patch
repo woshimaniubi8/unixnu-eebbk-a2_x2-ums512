@@ -32,9 +32,31 @@
  #else
  	device = mdevlookup(0);
  	if (device == NODEV || mdevgetrange(0, &base, &size) || base < VM_MIN_KERNEL_ADDRESS ||
-@@ -7575,6 +7586,22 @@
+@@ -7575,6 +7586,44 @@
  	    (error = copyout(payload, request.data, sizeof(payload)))) goto done;
  	native_owner_data_stage = 2;
++	if (bbk_real_volume) {
++		char bbk_seed_path[64] = {0};
++		dev_t bbk_seed_device = NODEV;
++		uint64_t bbk_seed_base = 0, bbk_seed_size = 0;
++		if (native_ram_block_volume_seed("11111111-2222-3333-4444-555555555555",
++		    &bbk_seed_device, bbk_seed_path, sizeof(bbk_seed_path),
++		    &bbk_seed_base, &bbk_seed_size, native_owner_data_seed_sha256)) {
++			struct mount_args bbk_seed_request = request;
++			int32_t bbk_seed_result = 0;
++			bbk_seed_request.flags = MNT_RDONLY;
++			if (!copyout(bbk_seed_path, spec, strlen(bbk_seed_path) + 1) &&
++			    !copyout(payload, request.data, sizeof(payload))) {
++				int bbk_seed_error = mount(p, &bbk_seed_request, &bbk_seed_result);
++				printf("bbk data: seed layer mount %d\n", bbk_seed_error);
++				if (!bbk_seed_error) {
++					request.flags |= MNT_UNION;
++					if (copyout(device_path, spec, strlen(device_path) + 1) ||
++					    copyout(payload, request.data, sizeof(payload))) goto done;
++				}
++			}
++		}
++	}
  	error = mount(p, &request, &result);
 +	if (error && bbk_real_volume) {
 +	printf("bbk data: real volume mount failed error=%d, falling back to ram block\n", error);
