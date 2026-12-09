@@ -1,0 +1,17 @@
+--- a/bsd/vfs/vfs_syscalls.c
++++ b/bsd/vfs/vfs_syscalls.c
+@@ -9430,5 +9430,14 @@
+ 	error = vn_rename(fdvp, &fvp, &fromnd->ni_cnd, fvap,
+ 	    tdvp, &tvp, &tond->ni_cnd, tvap,
+ 	    flags, ctx);
++	if (error == EOPNOTSUPP && (flags & VFS_RENAME_SWAP) != 0) {
++		/* The union backend cannot swap two names.  An atomic write only
++		 * needs the source to replace the target, so retry as a plain move
++		 * instead of failing the write outright. */
++		flags &= ~VFS_RENAME_SWAP;
++		error = vn_rename(fdvp, &fvp, &fromnd->ni_cnd, fvap,
++		    tdvp, &tvp, &tond->ni_cnd, tvap,
++		    flags, ctx);
++	}
+ 
+ 	if (holding_mntlock) {
