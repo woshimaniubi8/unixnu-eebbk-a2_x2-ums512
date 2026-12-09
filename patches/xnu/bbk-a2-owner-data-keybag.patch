@@ -1,0 +1,41 @@
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -7640,5 +7640,29 @@
+ 	return 0;
+ }
++/* usermanagerd reports "diskLoadUserSessions failed" and never creates a user
++ * session when the Data volume carries no session keybag.  The stock volume has
++ * none, so lay an empty one down once and let the daemon walk its own path. */
++static void
++native_owner_data_keybag(proc_t p, user_addr_t scratch)
++{
++	static const char path[] = "/private/var/keybags/usersession.kb";
++	static const uint8_t empty[] = {
++		0x62, 0x70, 0x6c, 0x69, 0x73, 0x74, 0x30, 0x30, 0xd0, 0x08,
++		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x01, 0x00, 0x00,
++		0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00,
++		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
++	};
++	vfs_context_t ctx = vfs_context_current();
++	vnode_t vp = NULLVP;
++	if (!vnode_lookup(path, 0, &vp, ctx)) {
++		vnode_put(vp);
++		printf("bbk data: usersession keybag present\n");
++		return;
++	}
++	native_gpu_addon_parents(p, scratch, path);
++	int error = native_gpu_addon_write(path, empty, sizeof(empty), 0600, ctx);
++	printf("bbk data: usersession keybag %d\n", error);
++}
+ static void
+ native_gpu_addon_install(proc_t p, user_addr_t scratch)
+ {
+@@ -8262,5 +8282,8 @@
+ 	error = mount(p, &request, &result);
+ 	if (error) goto done;
++	/* The stock Data volume has no session keybag, which is exactly the state
++	 * usermanagerd treats as a failed session load. */
++	if (bbk_real_volume) native_owner_data_keybag(p, scratch);
+ 	native_owner_data_stage = 3;
+ 	error = vnode_lookup("/private/var", 0, &data_root, vfs_context_current());
+ 	if (error) goto done;
