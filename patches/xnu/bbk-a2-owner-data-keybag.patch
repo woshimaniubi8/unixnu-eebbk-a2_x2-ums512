@@ -1,6 +1,6 @@
 --- a/bsd/kern/kern_exec.c
 +++ b/bsd/kern/kern_exec.c
-@@ -7640,5 +7640,48 @@
+@@ -7640,5 +7640,36 @@
  	return 0;
  }
 +/* usermanagerd reports "diskLoadUserSessions failed" and never creates a user
@@ -22,18 +22,6 @@
 +		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
 +	};
 +	vfs_context_t ctx = vfs_context_current();
-+	/* The marker may still sit on the volume from an earlier boot: remove it,
-+	 * otherwise usermanagerd keeps taking the "needs User & System volume
-+	 * migration" branch and the datamigrator storm never stops. */
-+	{
-+		vnode_t marker = NULLVP;
-+		if (!vnode_lookup("/private/var/keybags/umVolumeMigration-inprogress.kb", 0,
-+		    &marker, ctx)) {
-+			int removed = VNOP_REMOVE(marker, ctx);
-+			vnode_put(marker);
-+			printf("bbk data: removed migration marker -> %d\n", removed);
-+		}
-+	}
 +	for (unsigned i = 0; i < sizeof(paths) / sizeof(paths[0]); ++i) {
 +		vnode_t vp = NULLVP;
 +		if (!vnode_lookup(paths[i], 0, &vp, ctx)) {
