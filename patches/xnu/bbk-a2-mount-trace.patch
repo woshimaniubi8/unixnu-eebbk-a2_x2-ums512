@@ -1,27 +1,14 @@
 --- a/bsd/vfs/vfs_syscalls.c
 +++ b/bsd/vfs/vfs_syscalls.c
-@@ -389,5 +389,24 @@
+@@ -300,7 +300,11 @@
  {
- 	struct __mac_mount_args muap;
-+	{
-+		char bbk_path[MAXPATHLEN];
-+		char bbk_type[MFSNAMELEN];
-+		bbk_path[0] = 0;
-+		bbk_type[0] = 0;
-+		if (uap->path && uap->path < 0x8000000000ULL) {
-+			(void)copyinstr(uap->path, bbk_path, sizeof(bbk_path), NULL);
-+		}
-+		if (uap->type && uap->type < 0x8000000000ULL) {
-+			(void)copyinstr(uap->type, bbk_type, sizeof(bbk_type), NULL);
-+		}
-+		if (!strcmp(bbk_type, "tmpfs") && !strcmp(bbk_path, "/private/var")) {
-+			/* userspace (pid 8, /sbin/mount) puts a tmpfs on top of the Data
-+			 * union, so every write to /private/var - including the session
-+			 * keybag - only lands in RAM and is gone after reboot. */
-+			printf("bbk mount: refusing tmpfs on /private/var\n");
-+			return EPERM;
-+		}
-+	}
+ 	struct nameidata nd;
+ 	boolean_t did_namei;
+ 	int error;
++	printf("bbk mount: fstype=%s path=%s flags=0x%x\n",
++	    fstype ? fstype : "?",
++	    path ? path : "?",
++	    (unsigned)syscall_flags);
  
- 	muap.type = uap->type;
- 	muap.path = uap->path;
+ 	NDINIT(&nd, LOOKUP, OP_MOUNT, FOLLOW | AUDITVNPATH1 | WANTPARENT,
+ 	    UIO_SYSSPACE, CAST_USER_ADDR_T(path), ctx);
