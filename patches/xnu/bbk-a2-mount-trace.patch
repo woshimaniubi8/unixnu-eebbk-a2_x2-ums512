@@ -1,6 +1,6 @@
 --- a/bsd/vfs/vfs_syscalls.c
 +++ b/bsd/vfs/vfs_syscalls.c
-@@ -389,5 +389,15 @@
+@@ -389,5 +389,19 @@
  {
  	struct __mac_mount_args muap;
 +	{
@@ -8,10 +8,14 @@
 +		char bbk_type[MFSNAMELEN];
 +		bbk_path[0] = 0;
 +		bbk_type[0] = 0;
-+		if (uap->path) (void)copyinstr(uap->path, bbk_path, sizeof(bbk_path), NULL);
-+		if (uap->type) (void)copyinstr(uap->type, bbk_type, sizeof(bbk_type), NULL);
-+		printf("bbk mount: type=%s path=%s flags=0x%x\n", bbk_type, bbk_path,
-+		    (unsigned)uap->flags);
++		if (uap->path && (uintptr_t)uap->path < VM_MAX_USER_ADDRESS) {
++			(void)copyinstr(uap->path, bbk_path, sizeof(bbk_path), NULL);
++		}
++		if (uap->type && (uintptr_t)uap->type < VM_MAX_USER_ADDRESS) {
++			(void)copyinstr(uap->type, bbk_type, sizeof(bbk_type), NULL);
++		}
++		printf("bbk mount: type=%s path=%s flags=0x%x user=%u\n", bbk_type, bbk_path,
++		    (unsigned)uap->flags, (uintptr_t)uap->path < VM_MAX_USER_ADDRESS);
 +	}
  
  	muap.type = uap->type;
