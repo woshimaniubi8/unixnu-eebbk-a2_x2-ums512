@@ -1,18 +1,19 @@
 --- a/bsd/kern/kern_exec.c
 +++ b/bsd/kern/kern_exec.c
-@@ -7640,5 +7640,35 @@
+@@ -7640,5 +7640,34 @@
  	return 0;
  }
 +/* usermanagerd reports "diskLoadUserSessions failed" and never creates a user
-+ * session when the Data volume carries neither a session keybag nor the
-+ * volume-migration marker, so lay both down once and let it walk its own
-+ * erase-install path. */
++ * session when the Data volume carries no session keybag, so lay one down and
++ * let it walk its own erase-install path.  The volume-migration marker is
++ * deliberately NOT written: with it, usermanagerd takes the "needs User &
++ * System volume migration" branch, datamigrator runs on every boot and the
++ * whole boot turns into an apfs.util/fsck/diskarbitrationd storm. */
 +static void
 +native_owner_data_keybag(proc_t p, user_addr_t scratch)
 +{
 +	static const char *const paths[] = {
 +		"/private/var/keybags/usersession.kb",
-+		"/private/var/keybags/umVolumeMigration-inprogress.kb",
 +	};
 +	static const uint8_t empty[] = {
 +		0x62, 0x70, 0x6c, 0x69, 0x73, 0x74, 0x30, 0x30, 0xd0, 0x08,
