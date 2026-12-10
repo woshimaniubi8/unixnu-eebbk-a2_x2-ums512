@@ -458,15 +458,19 @@ IOService *NativeSdhciBlock::probe(IOService *provider, SInt32 *score)
 
 bool NativeSdhciBlock::waitCommandIdle(uint32_t milliseconds)
 {
-    for (uint32_t waited = 0; waited < milliseconds; ++waited) {
+    // 20 us granularity: the previous 1 ms step added up to a full millisecond
+    // to every single command, which is most of the cost of a 4 KiB metadata
+    // read on this controller.
+    const uint32_t spins = milliseconds * 50;
+    for (uint32_t spin = 0; spin < spins; ++spin) {
         if ((read32(kPresentState) & (kPresentCmdInhibit | kPresentDatInhibit)) == 0) {
             return true;
         }
-        if (traceCmd && verboseCmd && (waited == 20)) {
+        if (traceCmd && verboseCmd && (spin == 50)) {
             IOLog("NativeSdhciBlock: waitCommandIdle slow after %ums present=0x%08x idx=%u\n",
-                  waited, read32(kPresentState), cmdSectorIndex);
+                  spin / 50, read32(kPresentState), cmdSectorIndex);
         }
-        IODelay(1000);
+        IODelay(20);
     }
     return false;
 }
