@@ -102,7 +102,6 @@ bbk-a2-vfs-small-typenums.patch
 # personality, so it is not started automatically.  Load it through the normal
 # OSKext API after vfsinit(), then read back vfsconf and print load/registration
 # so mount_tmpfs' getvfsbyname("tmpfs") can succeed.
-bbk-a2-tmpfs-load-probe.patch
 # BBK A2 bring-up: overlay the patched watchdogd (0xA114 NOP) from the Data
 # seed over /usr/libexec before launchd.  The union is non-fatal when the seed
 # predates the file, and keeps every other /usr/libexec binary from the root.
@@ -201,5 +200,4 @@ bbk-a2-owner-data-real-volume.patch
 bbk-a2-owner-data-keybag.patch
 bbk-a2-rename-swap-fallback.patch
 bbk-a2-exchange-fallback.patch
-bbk-a2-mount-trace.patch
 bbk-a2-ignore-umd-panic.patch
