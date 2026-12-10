@@ -1,9 +1,10 @@
 --- a/bsd/vfs/vfs_syscalls.c
 +++ b/bsd/vfs/vfs_syscalls.c
-@@ -9430,5 +9430,15 @@
+@@ -9430,5 +9430,16 @@
  	error = vn_rename(fdvp, &fvp, &fromnd->ni_cnd, fvap,
  	    tdvp, &tvp, &tond->ni_cnd, tvap,
  	    flags, ctx);
++	if ((flags & VFS_RENAME_SWAP) != 0) printf("bbk rename: swap requested err=%d\n", error);
 +	if (error == EOPNOTSUPP && (flags & VFS_RENAME_SWAP) != 0) {
 +		/* The union backend cannot swap two names.  An atomic write only
 +		 * needs the source to replace the target, so retry as a plain move
