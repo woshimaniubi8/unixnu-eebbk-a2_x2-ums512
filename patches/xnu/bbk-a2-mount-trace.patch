@@ -1,0 +1,18 @@
+--- a/bsd/vfs/vfs_syscalls.c
++++ b/bsd/vfs/vfs_syscalls.c
+@@ -389,5 +389,15 @@
+ {
+ 	struct __mac_mount_args muap;
++	{
++		char bbk_path[MAXPATHLEN];
++		char bbk_type[MFSNAMELEN];
++		bbk_path[0] = 0;
++		bbk_type[0] = 0;
++		if (uap->path) (void)copyinstr(uap->path, bbk_path, sizeof(bbk_path), NULL);
++		if (uap->type) (void)copyinstr(uap->type, bbk_type, sizeof(bbk_type), NULL);
++		printf("bbk mount: type=%s path=%s flags=0x%x\n", bbk_type, bbk_path,
++		    (unsigned)uap->flags);
++	}
+ 
+ 	muap.type = uap->type;
+ 	muap.path = uap->path;
