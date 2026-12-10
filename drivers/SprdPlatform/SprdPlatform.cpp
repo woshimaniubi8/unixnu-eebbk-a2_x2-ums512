@@ -890,7 +890,7 @@ bool NativeSprdPlatform::start(IOService *p) {
     for(unsigned i=0;i<7;i++){maps[i]=p->mapDeviceMemoryWithIndex(i);if(!maps[i]){IOLog("bbk platform: MMIO map failed index=%u\n",i);stop(p);return false;}mmio[i].base=(volatile uint8_t *)maps[i]->getVirtualAddress();}
     if(!prepare()){IOLog("bbk platform: hardware prepare failed\n");stop(p);return false;}
     prepareFuelGauge();
-    identifyRadioGpu();
+    { unsigned wcn=1; if(PE_parse_boot_argn("bbk-wcn",&wcn,sizeof(wcn)) && wcn==0) IOLog("M116 wcn: skipped (boot-arg bbk-wcn=0)\n"); else identifyRadioGpu(); }
     mali=sprd_mali_service_create(maliFactorySupplyMicrovolts);
     if(mali && mali->attach(this)) {
         maliStarted=mali->start(this);
