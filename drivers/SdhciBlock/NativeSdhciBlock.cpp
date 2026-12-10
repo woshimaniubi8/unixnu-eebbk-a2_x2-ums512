@@ -474,7 +474,7 @@ bool NativeSdhciBlock::waitCommandIdle(uint32_t milliseconds)
 bool NativeSdhciBlock::dataCommand(uint32_t commandIndex, uint64_t argument, uint32_t blocks)
 {
     if (!ownsDevice || !registers || !blocks || blocks > kMaxReadBlocks ||
-        (blocks > 1 && commandIndex != 18)) return false;
+        (blocks > 1 && commandIndex != 18 && commandIndex != 25)) return false;
     IOLock *lock = controllerLock();
     if (!lock) return false;
     // Lock lines stay at the 64-sector sampling rate even inside the last-128
@@ -494,7 +494,7 @@ bool NativeSdhciBlock::dataCommand(uint32_t commandIndex, uint64_t argument, uin
     }
     uint64_t lockNs = 0;
     absolutetime_to_nanoseconds(mach_absolute_time() - lockStart, &lockNs);
-    if (sampled || verbose || (lockNs >= 5000000ULL)) {
+    if (sampled || verbose || (lockNs >= 200000000ULL)) {
         IOLog("NativeSdhciBlock: cmd%u lock acquired ns=%llu lba=0x%llx ps=0x%08x idx=%u\n",
               commandIndex, (unsigned long long)lockNs, argument,
               read32(kPresentState), cmdSectorIndex);

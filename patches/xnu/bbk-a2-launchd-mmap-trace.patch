@@ -5,7 +5,7 @@
  		}
  
 +		static unsigned int bbk_launchd_mmap_count;
-+		if (bbk_launchd_mmap_count < 256 && proc_getpid(p) >= 100) {
++		if (bbk_launchd_mmap_count < 48 && proc_getpid(p) >= 100) {
 +			char *path = zalloc(ZV_NAMEI);
 +			int plen = MAXPATHLEN;
 +			if (path) {

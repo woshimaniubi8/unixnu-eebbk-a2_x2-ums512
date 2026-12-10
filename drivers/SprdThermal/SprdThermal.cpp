@@ -259,7 +259,7 @@ void NativeSprdThermal::poll()
         // stock steady-state read converts SENSORn_TEMP without rechecking it.
         next[i].valid=SprdThermalMath::convert(calibration[i],raw,next[i].milliC);
         if(next[i].valid) { valid++; if(next[i].milliC>hottest) hottest=next[i].milliC; }
-        if(ticks<3 || ticks%30==0) IOLog("bbk thm: sample id=%u raw=%u milliC=%d valid=%u\n",i,raw,next[i].milliC,next[i].valid);
+        if(ticks<3 || ticks%400==0) IOLog("bbk thm: sample id=%u raw=%u milliC=%d valid=%u\n",i,raw,next[i].milliC,next[i].valid);
     }
     const unsigned *groups[]={a55,a75,gpu}; const unsigned sizes[]={6,3,2};
     for(unsigned g=0;g<3;g++) {
@@ -277,7 +277,7 @@ void NativeSprdThermal::poll()
     }
     hotCount=hottest>=110000 ? hotCount+1 : 0;
     if(hotCount>=3) panic("NativeSprdThermal: sustained SoC temperature %d mC (stock critical 110C)",hottest);
-    if(ticks<3 || ticks%30==0) IOLog("bbk thm: poll valid=%u/12 hottest=%d sequence=%u\n",valid,hottest,ticks);
+    if(ticks<3 || ticks%400==0) IOLog("bbk thm: poll valid=%u/12 hottest=%d sequence=%u\n",valid,hottest,ticks);
     ticks++;
     if(timer) timer->setTimeoutMS(1000);
 }

@@ -840,7 +840,7 @@ void NativeSprdPlatform::poll() {
         debounce.sample(mask);
         const uint8_t report=homeChord.sample(mask,static_cast<uint8_t>(debounce.stable),nowMs);
         const IOReturn sent=keys?sprd_hid_buttons(keys,report):kIOReturnNotReady;
-        if(mask!=lastPhysicalMask || ticks<3 || !(ticks%1000)) {
+        if(mask!=lastPhysicalMask || ticks<3 || !(ticks%60000)) {
             IOLog("M102 keys: tick=%u eic=0x%x gpio124=%u mask=0x%x stable=0x%x hid=0x%x\n",ticks,raw,(gpio>>12)&1,mask,debounce.stable,sent);
             lastPhysicalMask=mask;
         }
