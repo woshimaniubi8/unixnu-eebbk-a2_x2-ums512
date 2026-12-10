@@ -18,8 +18,9 @@
 #include <libkern/c++/OSSymbol.h>
 #include <libkern/libkern.h>
 #include <mach/kmod.h>
-#include <pexpert/pexpert.h>
-#include <sys/reboot.h>
+/* The driver build does not see the pexpert headers; the symbol itself is
+ * part of the kernel image, so declare it here. */
+extern "C" void PE_halt_restart(unsigned int howto);
 #include "SprdBus.h"
 #include "SprdBacklight.h"
 #include "SprdHomeButton.h"
