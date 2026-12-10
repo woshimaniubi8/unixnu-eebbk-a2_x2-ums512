@@ -1,6 +1,6 @@
 --- a/bsd/vfs/vfs_syscalls.c
 +++ b/bsd/vfs/vfs_syscalls.c
-@@ -389,5 +389,19 @@
+@@ -389,5 +389,24 @@
  {
  	struct __mac_mount_args muap;
 +	{
@@ -8,14 +8,19 @@
 +		char bbk_type[MFSNAMELEN];
 +		bbk_path[0] = 0;
 +		bbk_type[0] = 0;
-+		if (uap->path && (uintptr_t)uap->path < VM_MAX_USER_ADDRESS) {
++		if (uap->path && uap->path < 0x8000000000ULL) {
 +			(void)copyinstr(uap->path, bbk_path, sizeof(bbk_path), NULL);
 +		}
-+		if (uap->type && (uintptr_t)uap->type < VM_MAX_USER_ADDRESS) {
++		if (uap->type && uap->type < 0x8000000000ULL) {
 +			(void)copyinstr(uap->type, bbk_type, sizeof(bbk_type), NULL);
 +		}
-+		printf("bbk mount: type=%s path=%s flags=0x%x user=%u\n", bbk_type, bbk_path,
-+		    (unsigned)uap->flags, (uintptr_t)uap->path < VM_MAX_USER_ADDRESS);
++		if (!strcmp(bbk_type, "tmpfs") && !strcmp(bbk_path, "/private/var")) {
++			/* userspace (pid 8, /sbin/mount) puts a tmpfs on top of the Data
++			 * union, so every write to /private/var - including the session
++			 * keybag - only lands in RAM and is gone after reboot. */
++			printf("bbk mount: refusing tmpfs on /private/var\n");
++			return EPERM;
++		}
 +	}
  
  	muap.type = uap->type;
