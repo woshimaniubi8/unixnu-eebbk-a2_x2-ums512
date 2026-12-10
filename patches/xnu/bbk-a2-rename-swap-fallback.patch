@@ -5,7 +5,7 @@
  	    tdvp, &tvp, &tond->ni_cnd, tvap,
  	    flags, ctx);
 +	if ((flags & VFS_RENAME_SWAP) != 0) printf("bbk rename: swap requested err=%d\n", error);
-+	if (error == EOPNOTSUPP && (flags & VFS_RENAME_SWAP) != 0) {
++	if ((error == EOPNOTSUPP || error == ENOTSUP) && (flags & VFS_RENAME_SWAP) != 0) {
 +		/* The union backend cannot swap two names.  An atomic write only
 +		 * needs the source to replace the target, so retry as a plain move
 +		 * instead of failing the write outright. */

@@ -4,7 +4,7 @@
  	/* Ok, make the call */
  	error = VNOP_EXCHANGE(fvp, svp, 0, ctx);
 +	printf("bbk exchange: vnop=%d\n", error);
-+	if (error == EOPNOTSUPP) {
++	if (error == EOPNOTSUPP || error == ENOTSUP) {
 +		/* APFS implements no atomic exchange on this board.  An atomic write
 +		 * only needs the source to replace the target, so rename it over. */
 +		error = vn_rename(fnd.ni_dvp, &fvp, &fnd.ni_cnd, NULL,
