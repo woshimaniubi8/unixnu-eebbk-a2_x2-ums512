@@ -170,6 +170,7 @@ constexpr uint32_t kCapabilities      = 0x40;
 constexpr uint32_t kAdmaErrorStatus   = 0x54;
 constexpr uint32_t kAdmaAddressLow    = 0x58;
 constexpr uint32_t kAdmaAddressHigh   = 0x5C;
+constexpr uint32_t kSoftwareReset     = 0x2F;   // 8-bit, write 1 to reset
 constexpr uint32_t kVersion           = 0xFE;
 constexpr uint32_t kVendorClock       = 0x204;
 
@@ -186,7 +187,7 @@ constexpr uint32_t kDefaultReadBlocks  = 64;
 constexpr uint32_t kTransferBytes      = kMaxReadBlocks * kBlockBytes;
 constexpr uint32_t kCommandDataPresent = 0x003A0000U;  // RESP_48 | CRC | index | data
 constexpr uint32_t kTransferModeRead   = 0x0011U;      // DMA enable + data read
-constexpr uint32_t kTransferModeWrite  = 0x0010U;      // DMA enable + data write
+constexpr uint32_t kTransferModeWrite  = 0x0001U;      // DMA enable + data write (bit 4 = 0)
 
 constexpr uintptr_t kCacheLineBytes = 64;
 
@@ -704,6 +705,14 @@ bool NativeSdhciBlock::dataCommandLocked(uint32_t commandIndex, uint64_t argumen
         IOLog("NativeSdhciBlock: cmd %u lba 0x%llx failed status=0x%08x err=0x%04x adma=0x%02x ps=0x%08x resp=0x%08x\n",
               commandIndex, argument, lastStatus, static_cast<unsigned>(lastError),
               static_cast<unsigned>(lastAdmaError), lastPresentState, response);
+        // One failed data command must not wedge the controller for the rest of
+        // the boot: reset the command and data lines and wait for the reset to
+        // self-clear so the next request sees a clean state.
+        write8(kSoftwareReset, 0x03);
+        for (uint32_t resetSpin = 0; resetSpin < 2000; ++resetSpin) {
+            if ((read8(kSoftwareReset) & 0x03U) == 0) break;
+            IODelay(100);
+        }
         return false;
     }
     return true;
