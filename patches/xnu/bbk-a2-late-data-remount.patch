@@ -1,0 +1,47 @@
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -866,6 +866,39 @@
+ 	kauth_cred_unref(&cred);
+ 	return error;
+ }
+ 
++/*
++ * The boot flow mounts a 256 MiB tmpfs over /private/var after the Data union
++ * is in place, so everything usermanagerd writes (its session keybag) only
++ * lands in RAM.  Re-mount the real APFS volume a few execs into the boot so it
++ * ends up above that tmpfs; the later of these mounts is the one on top.
++ */
++static void
++bbk_late_data_remount(void)
++{
++	static int execs;
++	int err;
++	vfs_context_t ctx;
++	vnode_t pvp = NULLVP, vp = NULLVP;
++
++	execs++;
++	if (execs < 12 || execs > 40) {
++		return;
++	}
++	ctx = vfs_context_current();
++	if (vnode_lookup("/private", 0, &pvp, ctx)) {
++		return;
++	}
++	if (vnode_lookup("/private/var", 0, &vp, ctx)) {
++		vnode_put(pvp);
++		return;
++	}
++	err = kernel_mount("apfs", pvp, vp, "/private/var", "/dev/disk5s2",
++	    sizeof("/dev/disk5s2"), MNT_UNION, 0, ctx);
++	printf("bbk data: late remount exec=%d -> %d\n", execs, err);
++	vnode_put(vp);
++	vnode_put(pvp);
++}
++
+ static int
+ activate_exec_state(task_t task, proc_t p, thread_t thread, load_result_t *result)
+@@ -873,3 +907,4 @@
+ 	int ret;
+ 
++	bbk_late_data_remount();
+ 	(void)task_set_dyld_info(task, MACH_VM_MIN_ADDRESS, 0);
