@@ -384,6 +384,22 @@ def seed_launchservices_defaults(tree, seed):
         target.mkdir(parents=True, exist_ok=True)
         for name in ("com.apple.lsdidentifiers.plist", "com.apple.lsdschemes.plist"):
             (target / name).write_bytes(plistlib.dumps({}, fmt=plistlib.FMT_BINARY))
+        # The FairPlay / activation / Bluetooth daemons cannot work on this board
+        # (no FairPlay keys, no radio while bbk-wcn=0), so launchd restarts them
+        # every couple of seconds.  That spawn storm keeps the single-queue eMMC
+        # busy and makes every interaction take tens of seconds, so disable them
+        # through launchd's own override file.
+        overrides = mount / "private/var/db/com.apple.xpc.launchd"
+        overrides.mkdir(parents=True, exist_ok=True)
+        disabled = overrides / "disabled.plist"
+        if not disabled.exists():
+            disabled.write_bytes(plistlib.dumps({
+                "com.apple.fairplayd.A2": True,
+                "com.apple.fairplayd": True,
+                "com.apple.triald": True,
+                "com.apple.bluetoothd": True,
+            }, fmt=plistlib.FMT_XML))
+            print(f"seed launchd overrides: {disabled.relative_to(mount)}", flush=True)
         for child in sorted(target.iterdir()):
             print(f"seed lsd default: {child.relative_to(mount)}", flush=True)
         interposer = Path(__file__).resolve().parents[1] / "build/bbk-skip-mcm.dylib"
