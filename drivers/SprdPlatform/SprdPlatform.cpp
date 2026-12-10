@@ -20,8 +20,6 @@
 #include <mach/kmod.h>
 /* The driver build does not see the pexpert headers; the symbol itself is
  * part of the kernel image, so declare it here. */
-extern "C" void PE_halt_restart(unsigned int howto);
-#include "SprdBus.h"
 #include "SprdBacklight.h"
 #include "SprdHomeButton.h"
 #include "SprdTouchPins.h"
@@ -839,21 +837,6 @@ void NativeSprdPlatform::poll() {
         uint32_t gpio=mmio[1].read32(7*0x80);
         const uint8_t mask=(!(raw&(1u<<1))?SprdKeys::Power:0)|
             ((raw&(1u<<4))?SprdKeys::VolumeUp:0)|(!(gpio&(1u<<12))?SprdKeys::VolumeDown:0);
-          /* No user session ever consumes the power key on this port, so a long
-           * press powers the machine off from the driver itself. */
-          {
-              static uint64_t powerDownSince = 0;
-              if (mask & SprdKeys::Power) {
-                  if (!powerDownSince) powerDownSince = nowMs;
-                  else if (nowMs - powerDownSince >= 6000) {
-                      powerDownSince = 0;
-                      IOLog("bbk keys: power held, powering off tick=%u\n", ticks);
-                      PE_halt_restart(0x4000);   /* RB_POWEROFF */
-                  }
-              } else {
-                  powerDownSince = 0;
-              }
-          }
         debounce.sample(mask);
         const uint8_t report=homeChord.sample(mask,static_cast<uint8_t>(debounce.stable),nowMs);
         const IOReturn sent=keys?sprd_hid_buttons(keys,report):kIOReturnNotReady;
