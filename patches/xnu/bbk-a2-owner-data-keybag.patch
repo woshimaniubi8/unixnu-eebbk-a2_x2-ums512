@@ -3,17 +3,17 @@
 @@ -7640,5 +7640,36 @@
  	return 0;
  }
-+/* usermanagerd reports "diskLoadUserSessions failed" and never creates a user
-+ * session when the Data volume carries no session keybag, so lay one down and
-+ * let it walk its own erase-install path.  The volume-migration marker is
-+ * deliberately NOT written: with it, usermanagerd takes the "needs User &
-+ * System volume migration" branch, datamigrator runs on every boot and the
-+ * whole boot turns into an apfs.util/fsck/diskarbitrationd storm. */
++/* usermanagerd only reaches its "create the default user" path when the
++ * volume-migration marker exists on the Data volume, so seed that marker and
++ * nothing else.  The session keybag is deliberately left to usermanagerd: it
++ * then creates it in the writable layer instead of reading back a stale copy
++ * from the read-only seed layer, which is exactly what made the saved session
++ * never load on the following boot. */
 +static void
 +native_owner_data_keybag(proc_t p, user_addr_t scratch)
 +{
 +	static const char *const paths[] = {
-+		"/private/var/keybags/usersession.kb",
++		"/private/var/keybags/umVolumeMigration-inprogress.kb",
 +	};
 +	static const uint8_t empty[] = {
 +		0x62, 0x70, 0x6c, 0x69, 0x73, 0x74, 0x30, 0x30, 0xd0, 0x08,
