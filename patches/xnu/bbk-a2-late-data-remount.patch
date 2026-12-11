@@ -21,7 +21,7 @@
 +	int err;
 +
 +	extern void delay(int);
-+	delay(240 * 1000 * 1000);
++	delay(200 * 1000 * 1000);
 +	ctx = vfs_context_current();
 +	if ((err = vnode_lookup("/private/var", 0, &vp, ctx)) != 0) {
 +		printf("bbk data: tmpfs drop lookup=%d\n", err);
@@ -29,7 +29,7 @@
 +	}
 +	mp = vnode_mount(vp);
 +	if (mp && !strcmp(vfs_statfs(mp)->f_fstypename, "tmpfs")) {
-+		err = dounmount(mp, 0, 0, ctx);
++		err = dounmount(mp, MNT_FORCE, 0, ctx);
 +		printf("bbk data: dropped boot tmpfs on /private/var -> %d\n", err);
 +	} else {
 +		printf("bbk data: no tmpfs on /private/var (fstype=%s)\n",
