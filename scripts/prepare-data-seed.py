@@ -392,14 +392,16 @@ def seed_launchservices_defaults(tree, seed):
         overrides = mount / "db/com.apple.xpc.launchd"
         overrides.mkdir(parents=True, exist_ok=True)
         disabled = overrides / "disabled.plist"
-        if not disabled.exists():
-            disabled.write_bytes(plistlib.dumps({
-                "com.apple.fairplayd.A2": True,
-                "com.apple.fairplayd": True,
-                "com.apple.triald": True,
-                "com.apple.bluetoothd": True,
-            }, fmt=plistlib.FMT_XML))
-            print(f"seed launchd overrides: {disabled.relative_to(mount)}", flush=True)
+        # Always (re)write it: the stock seed already carries a disabled.plist,
+        # so an "if not exists" guard silently kept the stock content and the
+        # daemons above kept respawning.
+        disabled.write_bytes(plistlib.dumps({
+            "com.apple.fairplayd.A2": True,
+            "com.apple.fairplayd": True,
+            "com.apple.triald": True,
+            "com.apple.bluetoothd": True,
+        }, fmt=plistlib.FMT_XML))
+        print(f"seed launchd overrides: {disabled.relative_to(mount)}", flush=True)
         # The boot flow puts a 256 MiB tmpfs on top of the Data union a few
         # seconds in, so everything usermanagerd writes (its session keybag)
         # only reaches RAM and the next boot cannot load the session.  This job
@@ -418,8 +420,8 @@ def seed_launchservices_defaults(tree, seed):
                 ],
                 "RunAtLoad": True,
                 "StartInterval": 20,
-                "StandardOutPath": "/dev/null",
-                "StandardErrorPath": "/dev/null",
+                "StandardOutPath": "/dev/console",
+                "StandardErrorPath": "/dev/console",
             }, fmt=plistlib.FMT_XML))
             print(f"seed late-mount job: {late_plist.relative_to(mount)}", flush=True)
         # The seed may be mounted with its root at /private/var or at /; write
