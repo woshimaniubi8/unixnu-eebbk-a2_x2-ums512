@@ -1,6 +1,6 @@
 --- a/bsd/kern/kern_exec.c
 +++ b/bsd/kern/kern_exec.c
-@@ -866,6 +866,124 @@
+@@ -866,6 +866,131 @@
  	kauth_cred_unref(&cred);
  	return error;
  }
@@ -97,11 +97,18 @@
 +		vnode_put(vp);
 +	}
 +	/* usermanagerd saves its session around the 200 s mark: persist it */
-+	delay(90 * 1000 * 1000);
-+	vp = bbk_tmpfs_keybag();
-+	if (vp != NULLVP && bbk_keybag_vp != NULL) {
-+		bbk_keybag_copy(vp, bbk_keybag_vp, "save");
++	for (i = 0; i < 15; i++) {
++		delay(20 * 1000 * 1000);
++		vp = bbk_tmpfs_keybag();
++		if (vp == NULLVP) {
++			printf("bbk data: keybag save lookup miss %d\n", i);
++			continue;
++		}
++		if (bbk_keybag_vp != NULL) {
++			bbk_keybag_copy(vp, bbk_keybag_vp, "save");
++		}
 +		vnode_put(vp);
++		break;
 +	}
 +}
 +
