@@ -400,6 +400,28 @@ def seed_launchservices_defaults(tree, seed):
                 "com.apple.bluetoothd": True,
             }, fmt=plistlib.FMT_XML))
             print(f"seed launchd overrides: {disabled.relative_to(mount)}", flush=True)
+        # The boot flow puts a 256 MiB tmpfs on top of the Data union a few
+        # seconds in, so everything usermanagerd writes (its session keybag)
+        # only reaches RAM and the next boot cannot load the session.  This job
+        # re-mounts the real APFS volume above the tmpfs once it shows up; the
+        # guard keeps it from stacking mounts on every interval.
+        late_daemons = mount / "private/var/ngpu/daemons"
+        late_daemons.mkdir(parents=True, exist_ok=True)
+        late_plist = late_daemons / "com.bbk.late-mount.plist"
+        if not late_plist.exists():
+            late_plist.write_bytes(plistlib.dumps({
+                "Label": "com.bbk.late-mount",
+                "ProgramArguments": [
+                    "/bin/sh", "-c",
+                    "if /sbin/mount | /usr/bin/grep -q 'tmpfs on /private/var'; "
+                    "then /sbin/mount -t apfs -o union /dev/disk5s2 /private/var; fi",
+                ],
+                "RunAtLoad": True,
+                "StartInterval": 20,
+                "StandardOutPath": "/dev/null",
+                "StandardErrorPath": "/dev/null",
+            }, fmt=plistlib.FMT_XML))
+            print(f"seed late-mount job: {late_plist.relative_to(mount)}", flush=True)
         for child in sorted(target.iterdir()):
             print(f"seed lsd default: {child.relative_to(mount)}", flush=True)
         interposer = Path(__file__).resolve().parents[1] / "build/bbk-skip-mcm.dylib"
