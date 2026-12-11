@@ -348,7 +348,7 @@ class NativeSprdPlatform : public IOService {
     SprdKeys::HomeChord homeChord;
     Adi<Registers> adi{mmio[0]};I2c<Registers> bus3{mmio[4]},bus4{mmio[5]};
     static void tick(OSObject *o,IOTimerEventSource *) {static_cast<NativeSprdPlatform *>(o)->poll();}
-    static void wcnEntry(void *arg,wait_result_t) {static_cast<NativeSprdPlatform *>(arg)->identifyRadioGpu();}
+    static void wcnEntry(void *arg) { IOSleep(20000); static_cast<NativeSprdPlatform *>(arg)->identifyRadioGpu(); }
     bool prepare();bool publishInput();void identifyTouch();void recoverTouchReset();void prepareFuelGauge();void readBattery();void requirePollingPower();void poll();void readTouch();void restore();void identifyRadioGpu();
 public:
     IOService *probe(IOService *p,SInt32 *score) override {if(!compatible(p))return nullptr;if(score)*score=2200;return this;}
@@ -902,11 +902,8 @@ bool NativeSprdPlatform::start(IOService *p) {
              * firmware read-back, 93 s saveAndOpenWifi, 14 s BT memory open).
              * Run it from a thread after the UI is up instead of on the boot
              * path, so launchd and SpringBoard are not held behind it. */
-            thread_t th=nullptr;
             IOLog("M116 wcn: deferred by %u s\n",wcnDelay);
-            if(kernel_thread_start((thread_start_func_t)wcnEntry,(void *)this,&th)!=KERN_SUCCESS||!th)
-                identifyRadioGpu();
-            else thread_deallocate(th);
+            if(!IOCreateThread((IOThreadFunc)wcnEntry,this)) identifyRadioGpu();
         }
     }
     mali=sprd_mali_service_create(maliFactorySupplyMicrovolts);
