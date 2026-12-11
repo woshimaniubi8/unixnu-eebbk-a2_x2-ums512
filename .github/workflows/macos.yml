@@ -615,6 +615,24 @@ jobs:
             python3 "$GITHUB_WORKSPACE/device/scripts/test-trust-bundle.py"
             python3 "$GITHUB_WORKSPACE/device/scripts/prepare-data-seed.py" --tree "$PWD"
           } 2>&1 | tee -a "$LOG"
+      # Replace only the launchd disable list inside the shipped Data seed: the
+      # regenerated seed (prepare-data-seed.py --force) changes the whole image
+      # and makes the SystemOS offline mount fail with error 80.
+      - name: Patch the Data seed launchd disable list
+        if: ${{ inputs.data_seed }}
+        working-directory: UniXNU
+        run: |
+          set -euxo pipefail
+          SEED=build/owner-data-fixture/owner-data-32.cdr
+          test -f "$SEED"
+          MOUNT=$(hdiutil attach -nobrowse -readwrite "$SEED" | tail -1 | awk '{print $NF}')
+          test -d "$MOUNT"
+          mkdir -p "$MOUNT/db/com.apple.xpc.launchd"
+          cp "$GITHUB_WORKSPACE/device/seed-overrides/disabled.plist" \
+             "$MOUNT/db/com.apple.xpc.launchd/disabled.plist"
+          sync
+          hdiutil detach "$MOUNT" -force
+          echo SEED_DISABLED_PATCHED
 
       - name: Fetch the qualified M220 kernel, ADT and GPU addon
         if: inputs.steps == 'seed only'
