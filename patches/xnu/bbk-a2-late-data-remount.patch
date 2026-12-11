@@ -1,6 +1,6 @@
 --- a/bsd/kern/kern_exec.c
 +++ b/bsd/kern/kern_exec.c
-@@ -866,6 +866,123 @@
+@@ -866,6 +866,124 @@
  	kauth_cred_unref(&cred);
  	return error;
  }
@@ -18,15 +18,16 @@
 +static int
 +bbk_keybag_open(vfs_context_t ctx)
 +{
-+	struct nameidata nd;
-+	int error;
++	vnode_t dvp = NULLVP;
++	int error, derr;
 +
-+	NDINIT(&nd, LOOKUP, OP_OPEN, FOLLOW | LOCKLEAF | CREATE, UIO_SYSSPACE,
-+	    CAST_USER_ADDR_T("/private/var/ngpu/bbk-usersession.kb"), ctx);
-+	error = vn_open(&nd, FREAD | FWRITE, 0600);
-+	if (error == 0) {
-+		bbk_keybag_vp = nd.ni_vp;
++	derr = vnode_lookup("/private/var/ngpu", 0, &dvp, ctx);
++	if (dvp != NULLVP) {
++		vnode_put(dvp);
 +	}
++	error = vnode_open("/private/var/ngpu/bbk-usersession.kb",
++	    O_CREAT | FREAD | FWRITE, 0600, 0, &bbk_keybag_vp, ctx);
++	printf("bbk data: keybag open=%d (dir=%d)\n", error, derr);
 +	return error;
 +}
 +
@@ -132,6 +133,6 @@
 @@ -8290,4 +8290,5 @@
  	if (!error) native_gpu_addon_prepare(p, scratch);
  	if (!error) native_staged_apps_prepare(p, scratch, data_mount);
-+	if (!error) printf("bbk data: keybag open=%d\n", bbk_keybag_open(vfs_context_current()));
++	if (!error) (void)bbk_keybag_open(vfs_context_current());
  done:
  	if (data_root) vnode_put(data_root);
