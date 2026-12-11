@@ -21,7 +21,7 @@
 +	mount_t mp;
 +	int err;
 +
-+	execs++;
++	execs++; if (execs <= 3) printf("bbk drop: called exec=%d\n", execs);
 +	if (execs < 5 || execs > 200) {
 +		return;
 +	}
