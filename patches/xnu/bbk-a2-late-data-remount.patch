@@ -22,11 +22,11 @@
 +	int err;
 +
 +	execs++;
-+	if (execs < 12 || execs > 60) {
++	if (execs < 5 || execs > 200) {
 +		return;
 +	}
 +	ctx = vfs_context_current();
-+	if (vnode_lookup("/private/var", 0, &vp, ctx)) {
++	if ((err = vnode_lookup("/private/var", 0, &vp, ctx)) != 0) { if (execs <= 16) printf("bbk drop: exec=%d lookup=%d\n", execs, err);
 +		return;
 +	}
 +	mp = vnode_mount(vp);
