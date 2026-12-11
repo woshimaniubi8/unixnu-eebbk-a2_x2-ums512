@@ -903,7 +903,10 @@ bool NativeSprdPlatform::start(IOService *p) {
              * Run it from a thread after the UI is up instead of on the boot
              * path, so launchd and SpringBoard are not held behind it. */
             IOLog("M116 wcn: deferred by %u s\n",wcnDelay);
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
             if(!IOCreateThread((IOThreadFunc)wcnEntry,this)) identifyRadioGpu();
+#pragma clang diagnostic pop
         }
     }
     mali=sprd_mali_service_create(maliFactorySupplyMicrovolts);
