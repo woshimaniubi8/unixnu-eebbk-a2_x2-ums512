@@ -8,41 +8,41 @@
 +/*
 + * The boot flow mounts a 256 MiB tmpfs over /private/var after the Data union
 + * is in place, so everything usermanagerd writes (its session keybag) only
-+ * lands in RAM and is gone after the next reboot.  Drop that mount a few execs
-+ * into the boot: unmounting the covering tmpfs exposes the APFS union below it
-+ * again, so writes reach disk5s2.
++ * lands in RAM and is gone after the next reboot.  Drop that covering mount a
++ * few execs into the boot: with the tmpfs gone the APFS union underneath is
++ * the top layer again and writes reach disk5s2.
 + */
 +static void
 +bbk_drop_boot_tmpfs(void)
 +{
 +	static int execs;
-+	struct mount *mp;
++	vfs_context_t ctx;
++	vnode_t vp = NULLVP;
++	mount_t mp;
 +	int err;
 +
 +	execs++;
 +	if (execs < 12 || execs > 60) {
 +		return;
 +	}
-+	TAILQ_FOREACH(mp, &mountlist, mnt_list) {
-+		if (strcmp(mp->mnt_stat.f_fstypename, "tmpfs") != 0) {
-+			continue;
-+		}
-+		if (strcmp(mp->mnt_stat.f_mntonname, "/private/var") != 0) {
-+			continue;
-+		}
-+		err = dounmount(mp, 0, 0, vfs_context_current());
-+		printf("bbk data: dropped boot tmpfs on /private/var -> %d (exec=%d)\n",
-+		    err, execs);
++	ctx = vfs_context_current();
++	if (vnode_lookup("/private/var", 0, &vp, ctx)) {
 +		return;
 +	}
-+	if (execs == 12) {
++	mp = vnode_mount(vp);
++	if (mp && !strcmp(vfs_statfs(mp)->f_fstypename, "tmpfs")) {
++		err = dounmount(mp, 0, 0, ctx);
++		printf("bbk data: dropped boot tmpfs on /private/var -> %d (exec=%d)\n",
++		    err, execs);
++	} else if (execs == 12) {
 +		printf("bbk data: no tmpfs on /private/var yet (exec=12)\n");
 +	}
++	vnode_put(vp);
 +}
 +
  static int
  activate_exec_state(task_t task, proc_t p, thread_t thread, load_result_t *result)
-@@ -873,3 +916,4 @@
+@@ -873,3 +909,4 @@
  	int ret;
  
 +	bbk_drop_boot_tmpfs();
