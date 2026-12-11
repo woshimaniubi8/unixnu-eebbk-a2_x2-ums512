@@ -131,6 +131,6 @@
  	(void)task_set_dyld_info(task, MACH_VM_MIN_ADDRESS, 0);
 @@ -8289,3 +8520,4 @@
  	if (!error) native_owner_data_stage = 4;
-+	if (!error) (void)bbk_keybag_open(vfs_context_current());
++	if (!error) printf("bbk data: keybag open=%d\n", bbk_keybag_open(vfs_context_current()));
  	if (!error) native_gpu_addon_prepare(p, scratch);
  	if (!error) native_staged_apps_prepare(p, scratch, data_mount);
