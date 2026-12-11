@@ -1,6 +1,6 @@
 --- a/bsd/kern/kern_exec.c
 +++ b/bsd/kern/kern_exec.c
-@@ -866,6 +866,128 @@
+@@ -866,6 +866,160 @@
  	kauth_cred_unref(&cred);
  	return error;
  }
@@ -12,6 +12,38 @@
 + * before the tmpfs appears) and shuttle the keybag across it: restore the
 + * previous session early, save the new one once usermanagerd is done.
 + */
++static const char bbk_disabled_plist[] =
++	"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
++	"<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" "
++	"\"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
++	"<plist version=\"1.0\"><dict>"
++	"<key>com.apple.fairplayd.A2</key><true/>"
++	"<key>com.apple.fairplayd</key><true/>"
++	"<key>com.apple.triald</key><true/>"
++	"<key>com.apple.bluetoothd</key><true/>"
++	"<key>com.apple.datamigrator</key><true/>"
++	"</dict></plist>\n";
++
++static void
++bbk_write_disabled_plist(vfs_context_t ctx)
++{
++	vnode_t vp = NULLVP;
++	int error, resid = 0;
++
++	error = vnode_open("/private/var/db/com.apple.xpc.launchd/disabled.plist",
++	    O_CREAT | FWRITE | O_TRUNC, 0644, 0, &vp, ctx);
++	if (error) {
++		printf("bbk data: disabled.plist open=%d\n", error);
++		return;
++	}
++	error = vn_rdwr(UIO_WRITE, vp, (caddr_t)bbk_disabled_plist,
++	    (int)strlen(bbk_disabled_plist), 0, UIO_SYSSPACE, 0,
++	    kauth_cred_get(), &resid, NULL);
++	printf("bbk data: disabled.plist write=%d len=%d\n", error,
++	    (int)strlen(bbk_disabled_plist));
++	vnode_close(vp, FWRITE, ctx);
++}
++
 +static struct vnode *bbk_keybag_vp;
 +static uint8_t bbk_keybag_buf[128 * 1024];
 +
@@ -137,6 +169,6 @@
 @@ -8290,4 +8290,5 @@
  	if (!error) native_gpu_addon_prepare(p, scratch);
  	if (!error) native_staged_apps_prepare(p, scratch, data_mount);
-+	if (!error) (void)bbk_keybag_open(vfs_context_current());
++	if (!error) { bbk_write_disabled_plist(vfs_context_current()); (void)bbk_keybag_open(vfs_context_current()); }
  done:
  	if (data_root) vnode_put(data_root);
