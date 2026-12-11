@@ -389,7 +389,7 @@ def seed_launchservices_defaults(tree, seed):
         # every couple of seconds.  That spawn storm keeps the single-queue eMMC
         # busy and makes every interaction take tens of seconds, so disable them
         # through launchd's own override file.
-        overrides = mount / "private/var/db/com.apple.xpc.launchd"
+        overrides = mount / "db/com.apple.xpc.launchd"
         overrides.mkdir(parents=True, exist_ok=True)
         disabled = overrides / "disabled.plist"
         if not disabled.exists():
@@ -405,7 +405,7 @@ def seed_launchservices_defaults(tree, seed):
         # only reaches RAM and the next boot cannot load the session.  This job
         # re-mounts the real APFS volume above the tmpfs once it shows up; the
         # guard keeps it from stacking mounts on every interval.
-        late_daemons = mount / "private/var/ngpu/daemons"
+        late_daemons = mount / "ngpu/daemons"
         late_daemons.mkdir(parents=True, exist_ok=True)
         late_plist = late_daemons / "com.bbk.late-mount.plist"
         if not late_plist.exists():
@@ -422,6 +422,14 @@ def seed_launchservices_defaults(tree, seed):
                 "StandardErrorPath": "/dev/null",
             }, fmt=plistlib.FMT_XML))
             print(f"seed late-mount job: {late_plist.relative_to(mount)}", flush=True)
+        # The seed may be mounted with its root at /private/var or at /; write
+        # both layouts so the overlay is found either way.
+        for extra in ("private/var/ngpu/daemons", "private/var/db/com.apple.xpc.launchd"):
+            dup = mount / extra
+            dup.mkdir(parents=True, exist_ok=True)
+            src = late_plist if extra.endswith("daemons") else disabled
+            if src.exists():
+                (dup / src.name).write_bytes(src.read_bytes())
         for child in sorted(target.iterdir()):
             print(f"seed lsd default: {child.relative_to(mount)}", flush=True)
         interposer = Path(__file__).resolve().parents[1] / "build/bbk-skip-mcm.dylib"
