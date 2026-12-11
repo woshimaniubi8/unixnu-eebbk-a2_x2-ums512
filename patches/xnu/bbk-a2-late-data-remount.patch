@@ -21,11 +21,11 @@
 +	vnode_t dvp = NULLVP;
 +	int error, derr;
 +
-+	derr = vnode_lookup("/private/var/ngpu", 0, &dvp, ctx);
++	derr = vnode_lookup("/private/var", 0, &dvp, ctx);
 +	if (dvp != NULLVP) {
 +		vnode_put(dvp);
 +	}
-+	error = vnode_open("/private/var/ngpu/bbk-usersession.kb",
++	error = vnode_open("/private/var/bbk-usersession.kb",
 +	    O_CREAT | FREAD | FWRITE, 0600, 0, &bbk_keybag_vp, ctx);
 +	printf("bbk data: keybag open=%d (dir=%d)\n", error, derr);
 +	return error;
