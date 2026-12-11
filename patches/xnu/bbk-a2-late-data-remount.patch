@@ -1,6 +1,14 @@
 --- a/bsd/kern/kern_exec.c
 +++ b/bsd/kern/kern_exec.c
-@@ -866,6 +866,55 @@
+@@ -139,6 +139,7 @@
+ #include <kern/assert.h>
+ #include <kern/task.h>
+ #include <kern/thread.h>
++#include <kern/thread_call.h>
+ #include <kern/coalition.h>
+ #include <kern/policy_internal.h>
+ #include <kern/kalloc.h>
+@@ -866,6 +867,57 @@
  	kauth_cred_unref(&cred);
  	return error;
  }
@@ -9,19 +17,17 @@
 + * The boot flow mounts a 256 MiB tmpfs over /private/var and repopulates it
 + * from the OS image, so everything usermanagerd writes (its session keybag)
 + * only lands in RAM and is gone after the next reboot.  Once that boot script
-+ * has finished, drop the covering mount: the APFS union underneath becomes the
-+ * top layer again and writes reach disk5s2.
++ * has finished, force-drop the covering mount: the APFS union underneath
++ * becomes the top layer again and writes reach disk5s2.
 + */
 +static void
-+bbk_drop_tmpfs_thread(void *arg, wait_result_t wr)
++bbk_drop_tmpfs_call(void *arg0, void *arg1)
 +{
 +	vfs_context_t ctx;
 +	vnode_t vp = NULLVP;
 +	mount_t mp;
 +	int err;
 +
-+	extern void delay(int);
-+	delay(200 * 1000 * 1000);
 +	ctx = vfs_context_current();
 +	if ((err = vnode_lookup("/private/var", 0, &vp, ctx)) != 0) {
 +		printf("bbk data: tmpfs drop lookup=%d\n", err);
@@ -42,21 +48,25 @@
 +bbk_schedule_tmpfs_drop(void)
 +{
 +	static int done;
-+	thread_t th = THREAD_NULL;
++	thread_call_t tc;
 +
 +	if (done) {
 +		return;
 +	}
 +	done = 1;
-+	if (kernel_thread_start(bbk_drop_tmpfs_thread, NULL, &th) == KERN_SUCCESS &&
-+	    th != THREAD_NULL) {
-+		thread_deallocate(th);
++	tc = thread_call_allocate(bbk_drop_tmpfs_call, NULL);
++	if (tc == NULL) {
++		printf("bbk data: tmpfs drop call alloc failed\n");
++		return;
++	}
++	if (!thread_call_enter_delayed(tc, (uint64_t)200 * 1000 * 1000 * 1000)) {
++		printf("bbk data: tmpfs drop already pending\n");
 +	}
 +}
 +
  static int
  activate_exec_state(task_t task, proc_t p, thread_t thread, load_result_t *result)
-@@ -873,3 +921,4 @@
+@@ -874,3 +925,4 @@
  	int ret;
  
 +	bbk_schedule_tmpfs_drop();
