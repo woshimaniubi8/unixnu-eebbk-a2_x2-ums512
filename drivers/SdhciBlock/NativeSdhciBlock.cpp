@@ -296,15 +296,6 @@ private:
     uint64_t descriptorPhysical = 0;
     uint64_t transferPhysical = 0;
     uint32_t batchBlocks = kDefaultReadBlocks;
-    // Read-ahead window.  The filesystem asks for 4 KiB at a time and every
-    // request costs a CMD23+CMD18 round trip behind the single controller
-    // lock (measured 200-670 ms of lock wait per request); one aligned
-    // 256 KiB window served from a single command removes most of that.
-    static constexpr uint32_t kCacheWindowBlocks = 512;
-    uint8_t *cacheBytes = nullptr;
-    uint64_t cacheBase = 0;
-    uint32_t cacheValidBlocks = 0;
-    bool cacheValid = false;
     uint64_t capacity = 0;             // sectors of the published window
     uint64_t partitionFirstLba = 0;    // eMMC sector of published window sector 0
     uint64_t userdataFirstLba = 0;     // eMMC sector of the userdata partition
@@ -373,7 +364,6 @@ private:
     bool dataCommandLocked(uint32_t commandIndex, uint64_t argument, uint32_t blocks);
     bool readSector(uint64_t emmcLba);
     bool writeBlocks(uint64_t emmcLba, uint32_t blocks);
-    bool cachedRead(uint64_t block, uint32_t blocks, uint8_t *out);
     bool readBlocks(uint64_t emmcLba, uint32_t blocks);
     bool verifyMultiBlock();
     bool readExtCsd();
@@ -763,28 +753,6 @@ bool NativeSdhciBlock::readSector(uint64_t emmcLba)
     return true;
 }
 
-bool NativeSdhciBlock::cachedRead(uint64_t block, uint32_t blocks, uint8_t *out)
-{
-    if (!cacheBytes || !blocks || blocks > kCacheWindowBlocks) return false;
-    const uint64_t base = (block / kCacheWindowBlocks) * kCacheWindowBlocks;
-    if (!cacheValid || cacheBase != base) {
-        const uint64_t remaining = capacity > base ? capacity - base : 0;
-        if (!remaining) return false;
-        const uint32_t window = remaining < kCacheWindowBlocks ? static_cast<uint32_t>(remaining)
-                                                              : kCacheWindowBlocks;
-        if (!readBlocks(partitionFirstLba + base, window)) return false;
-        memcpy(cacheBytes, sectorData(), static_cast<size_t>(window) * kBlockBytes);
-        cacheBase = base;
-        cacheValidBlocks = window;
-        cacheValid = true;
-    }
-    const uint32_t offset = static_cast<uint32_t>(block - cacheBase);
-    if (offset + blocks > cacheValidBlocks) return false;
-    memcpy(out, cacheBytes + static_cast<uint64_t>(offset) * kBlockBytes,
-           static_cast<size_t>(blocks) * kBlockBytes);
-    return true;
-}
-
 bool NativeSdhciBlock::writeBlocks(uint64_t emmcLba, uint32_t blocks)
 {
     if (!blocks || blocks > kBbkAdmaMaximumBlocks) return false;
@@ -1159,13 +1127,6 @@ bool NativeSdhciBlock::start(IOService *provider)
         IOLog("NativeSdhciBlock: the transfer buffer is not physically contiguous\n");
         return false;
     }
-    if (!cacheBytes) {
-        cacheBytes = static_cast<uint8_t *>(IOMalloc(static_cast<vm_size_t>(kCacheWindowBlocks) * kBlockBytes));
-        if (!cacheBytes) {
-            IOLog("NativeSdhciBlock: read-ahead window allocation failed\n");
-            return false;
-        }
-    }
     if (descriptorPhysical > 0xFFFFFFFFULL - 4095 ||
         transferPhysical > 0xFFFFFFFFULL - (kTransferBytes - 1)) {
         IOLog("NativeSdhciBlock: DMA allocation exceeds qualified32-bit aperture\n");
@@ -1276,9 +1237,8 @@ IOReturn NativeSdhciBlock::doAsyncReadWrite(IOMemoryDescriptor *buffer, UInt64 b
         const uint32_t bytesNow = blocksNow * kBlockBytes;
           const bool ioOk = isWrite
               ? (buffer->readBytes(actual, const_cast<uint8_t *>(sectorData()), bytesNow) == bytesNow &&
-                 (cacheValid = false, writeBlocks(partitionFirstLba + block + actual / kBlockBytes, blocksNow)))
-              : ((cachedRead(block + actual / kBlockBytes, blocksNow, const_cast<uint8_t *>(sectorData())) ||
-                  readBlocks(partitionFirstLba + block + actual / kBlockBytes, blocksNow)) &&
+                 writeBlocks(partitionFirstLba + block + actual / kBlockBytes, blocksNow))
+              : (readBlocks(partitionFirstLba + block + actual / kBlockBytes, blocksNow) &&
                  buffer->writeBytes(actual, sectorData(), bytesNow) == bytesNow);
           if (!ioOk) {
               if (trace) {
@@ -1339,10 +1299,6 @@ void NativeSdhciBlock::stop(IOService *provider)
 
 void NativeSdhciBlock::free()
 {
-    if (cacheBytes) {
-        IOFree(cacheBytes, static_cast<vm_size_t>(kCacheWindowBlocks) * kBlockBytes);
-        cacheBytes = nullptr;
-    }
     if (transferMemory) {
         transferMemory->release();
         transferMemory = nullptr;
