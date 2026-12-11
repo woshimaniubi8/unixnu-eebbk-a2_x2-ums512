@@ -348,6 +348,7 @@ class NativeSprdPlatform : public IOService {
     SprdKeys::HomeChord homeChord;
     Adi<Registers> adi{mmio[0]};I2c<Registers> bus3{mmio[4]},bus4{mmio[5]};
     static void tick(OSObject *o,IOTimerEventSource *) {static_cast<NativeSprdPlatform *>(o)->poll();}
+    static void wcnEntry(void *arg,wait_result_t) {static_cast<NativeSprdPlatform *>(arg)->identifyRadioGpu();}
     bool prepare();bool publishInput();void identifyTouch();void recoverTouchReset();void prepareFuelGauge();void readBattery();void requirePollingPower();void poll();void readTouch();void restore();void identifyRadioGpu();
 public:
     IOService *probe(IOService *p,SInt32 *score) override {if(!compatible(p))return nullptr;if(score)*score=2200;return this;}
@@ -890,7 +891,24 @@ bool NativeSprdPlatform::start(IOService *p) {
     for(unsigned i=0;i<7;i++){maps[i]=p->mapDeviceMemoryWithIndex(i);if(!maps[i]){IOLog("bbk platform: MMIO map failed index=%u\n",i);stop(p);return false;}mmio[i].base=(volatile uint8_t *)maps[i]->getVirtualAddress();}
     if(!prepare()){IOLog("bbk platform: hardware prepare failed\n");stop(p);return false;}
     prepareFuelGauge();
-    { unsigned wcn=1; if(PE_parse_boot_argn("bbk-wcn",&wcn,sizeof(wcn)) && wcn==0) IOLog("M116 wcn: skipped (boot-arg bbk-wcn=0)\n"); else identifyRadioGpu(); }
+    {
+        unsigned wcn=1, wcnDelay=20;
+        PE_parse_boot_argn("bbk-wcn",&wcn,sizeof(wcn));
+        PE_parse_boot_argn("bbk-wcn-delay",&wcnDelay,sizeof(wcnDelay));
+        if(wcn==0) IOLog("M116 wcn: skipped (boot-arg bbk-wcn=0)\n");
+        else if(wcnDelay==0) identifyRadioGpu();
+        else {
+            /* The SC2355 firmware/session bring-up blocks for ~155 s (48 s
+             * firmware read-back, 93 s saveAndOpenWifi, 14 s BT memory open).
+             * Run it from a thread after the UI is up instead of on the boot
+             * path, so launchd and SpringBoard are not held behind it. */
+            thread_t th=nullptr;
+            IOLog("M116 wcn: deferred by %u s\n",wcnDelay);
+            if(kernel_thread_start((thread_start_func_t)wcnEntry,(void *)this,&th)!=KERN_SUCCESS||!th)
+                identifyRadioGpu();
+            else thread_deallocate(th);
+        }
+    }
     mali=sprd_mali_service_create(maliFactorySupplyMicrovolts);
     if(mali && mali->attach(this)) {
         maliStarted=mali->start(this);
