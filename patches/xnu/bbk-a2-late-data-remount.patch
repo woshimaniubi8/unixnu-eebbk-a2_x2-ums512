@@ -1,6 +1,6 @@
 --- a/bsd/kern/kern_exec.c
 +++ b/bsd/kern/kern_exec.c
-@@ -866,6 +866,54 @@
+@@ -866,6 +866,55 @@
  	kauth_cred_unref(&cred);
  	return error;
  }
@@ -20,7 +20,8 @@
 +	mount_t mp;
 +	int err;
 +
-+	IOSleep(240 * 1000);
++	extern void delay(int);
++	delay(240 * 1000 * 1000);
 +	ctx = vfs_context_current();
 +	if ((err = vnode_lookup("/private/var", 0, &vp, ctx)) != 0) {
 +		printf("bbk data: tmpfs drop lookup=%d\n", err);
