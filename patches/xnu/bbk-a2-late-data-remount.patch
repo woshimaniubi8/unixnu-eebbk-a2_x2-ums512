@@ -1,68 +1,111 @@
 --- a/bsd/kern/kern_exec.c
 +++ b/bsd/kern/kern_exec.c
-@@ -866,6 +866,80 @@
+@@ -866,6 +866,123 @@
  	kauth_cred_unref(&cred);
  	return error;
  }
  
 +/*
-+ * The boot flow mounts a 256 MiB tmpfs over /private/var and then repopulates
-+ * it from the OS image.  Everything usermanagerd writes (its session keybag)
-+ * therefore only lands in RAM.  Poll for that mount and drop it a moment after
-+ * it appears: the repopulate step then writes straight into the APFS union
-+ * (disk5s2), so the Data volume survives a reboot.
++ * The boot flow mounts a 256 MiB tmpfs over /private/var and repopulates it
++ * from the OS image, so the session keybag usermanagerd writes only lands in
++ * RAM.  Keep a vnode for the same file on the APFS union underneath (opened
++ * before the tmpfs appears) and shuttle the keybag across it: restore the
++ * previous session early, save the new one once usermanagerd is done.
 + */
++static struct vnode *bbk_keybag_vp;
++static uint8_t bbk_keybag_buf[128 * 1024];
++
++static int
++bbk_keybag_open(vfs_context_t ctx)
++{
++	struct nameidata nd;
++	int error;
++
++	NDINIT(&nd, LOOKUP, OP_OPEN, FOLLOW | LOCKLEAF | CREATE, UIO_SYSSPACE,
++	    "/private/var/keybags/usersession.kb", ctx);
++	error = vn_open(&nd, FREAD | FWRITE, 0600);
++	if (error == 0) {
++		bbk_keybag_vp = nd.ni_vp;
++	}
++	return error;
++}
++
++static int
++bbk_keybag_copy(vnode_t src, vnode_t dst, const char *what)
++{
++	int resid = 0, error, len;
++
++	error = vn_rdwr(UIO_READ, src, (caddr_t)bbk_keybag_buf,
++	    (int)sizeof(bbk_keybag_buf), 0, UIO_SYSSPACE, 0, kauth_cred_get(), &resid, NULL);
++	if (error) {
++		printf("bbk data: keybag %s read=%d\n", what, error);
++		return error;
++	}
++	len = (int)sizeof(bbk_keybag_buf) - resid;
++	if (len <= 0) {
++		printf("bbk data: keybag %s empty\n", what);
++		return ENOENT;
++	}
++	resid = 0;
++	error = vn_rdwr(UIO_WRITE, dst, (caddr_t)bbk_keybag_buf, len, 0,
++	    UIO_SYSSPACE, 0, kauth_cred_get(), &resid, NULL);
++	printf("bbk data: keybag %s len=%d err=%d\n", what, len, error);
++	return error;
++}
++
++static vnode_t
++bbk_tmpfs_keybag(void)
++{
++	vnode_t vp = NULLVP;
++
++	if (vnode_lookup("/private/var/keybags/usersession.kb", 0, &vp,
++	    vfs_context_current()) != 0) {
++		return NULLVP;
++	}
++	return vp;
++}
++
 +static void
-+bbk_drop_tmpfs_thread(void *arg, wait_result_t wr)
++bbk_keybag_thread(void *arg, wait_result_t wr)
 +{
 +	extern void delay(int);
 +	vfs_context_t ctx;
 +	vnode_t vp;
 +	mount_t mp;
-+	int i, j, err;
++	int i;
 +
-+	for (i = 0; i < 300; i++) {
++	/* wait for the tmpfs to show up */
++	for (i = 0; i < 600; i++) {
 +		ctx = vfs_context_current();
 +		vp = NULLVP;
-+		if (vnode_lookup("/private/var", 0, &vp, ctx) != 0) {
-+			delay(2 * 1000 * 1000);
-+			continue;
-+		}
-+		mp = vnode_mount(vp);
-+		if (!mp || strcmp(vfs_statfs(mp)->f_fstypename, "tmpfs")) {
-+			vnode_put(vp);
-+			delay(2 * 1000 * 1000);
-+			continue;
-+		}
-+		printf("bbk data: tmpfs appeared at poll %d, dropping\n", i);
-+		for (j = 0; j < 15; j++) {
-+			err = dounmount(mp, 0, 0, ctx);
-+			printf("bbk data: early tmpfs drop try=%d -> %d\n", j, err);
-+			if (err == 0) {
-+				vnode_put(vp);
-+				return;
-+			}
-+			delay(2 * 1000 * 1000);
-+			vnode_put(vp);
-+			vp = NULLVP;
-+			if (vnode_lookup("/private/var", 0, &vp, ctx) != 0) {
-+				return;
-+			}
++		if (vnode_lookup("/private/var", 0, &vp, ctx) == 0) {
 +			mp = vnode_mount(vp);
-+			if (!mp || strcmp(vfs_statfs(mp)->f_fstypename, "tmpfs")) {
-+				printf("bbk data: tmpfs gone after %d tries\n", j);
++			if (mp && !strcmp(vfs_statfs(mp)->f_fstypename, "tmpfs")) {
 +				vnode_put(vp);
-+				return;
++				break;
 +			}
++			vnode_put(vp);
 +		}
-+		vnode_put(vp);
-+		return;
++		delay(1 * 1000 * 1000);
 +	}
-+	printf("bbk data: no tmpfs seen in 10 min\n");
++	/* let the repopulate step finish, then restore the previous session */
++	delay(155 * 1000 * 1000);
++	vp = bbk_tmpfs_keybag();
++	if (vp != NULLVP && bbk_keybag_vp != NULL) {
++		bbk_keybag_copy(bbk_keybag_vp, vp, "restore");
++		vnode_put(vp);
++	}
++	/* usermanagerd saves its session around the 200 s mark: persist it */
++	delay(90 * 1000 * 1000);
++	vp = bbk_tmpfs_keybag();
++	if (vp != NULLVP && bbk_keybag_vp != NULL) {
++		bbk_keybag_copy(vp, bbk_keybag_vp, "save");
++		vnode_put(vp);
++	}
 +}
 +
 +static void
-+bbk_schedule_tmpfs_drop(void)
++bbk_schedule_keybag(void)
 +{
 +	static int done;
 +	thread_t th = THREAD_NULL;
@@ -71,18 +114,23 @@
 +		return;
 +	}
 +	done = 1;
-+	if (kernel_thread_start(bbk_drop_tmpfs_thread, NULL, &th) == KERN_SUCCESS &&
++	if (kernel_thread_start(bbk_keybag_thread, NULL, &th) == KERN_SUCCESS &&
 +	    th != THREAD_NULL) {
 +		thread_deallocate(th);
 +	} else {
-+		printf("bbk data: tmpfs drop thread failed\n");
++		printf("bbk data: keybag thread failed\n");
 +	}
 +}
 +
  static int
  activate_exec_state(task_t task, proc_t p, thread_t thread, load_result_t *result)
-@@ -873,3 +939,4 @@
+@@ -873,3 +989,4 @@
  	int ret;
  
-+	bbk_schedule_tmpfs_drop();
++	bbk_schedule_keybag();
  	(void)task_set_dyld_info(task, MACH_VM_MIN_ADDRESS, 0);
+@@ -8289,3 +8520,4 @@
+ 	if (!error) native_owner_data_stage = 4;
++	if (!error) (void)bbk_keybag_open(vfs_context_current());
+ 	if (!error) native_gpu_addon_prepare(p, scratch);
+ 	if (!error) native_staged_apps_prepare(p, scratch, data_mount);
