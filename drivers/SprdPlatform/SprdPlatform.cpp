@@ -892,7 +892,7 @@ bool NativeSprdPlatform::start(IOService *p) {
     if(!prepare()){IOLog("bbk platform: hardware prepare failed\n");stop(p);return false;}
     prepareFuelGauge();
     {
-        unsigned wcn=1, wcnDelay=20;
+        unsigned wcn=1, wcnDelay=0;
         PE_parse_boot_argn("bbk-wcn",&wcn,sizeof(wcn));
         PE_parse_boot_argn("bbk-wcn-delay",&wcnDelay,sizeof(wcnDelay));
         if(wcn==0) IOLog("M116 wcn: skipped (boot-arg bbk-wcn=0)\n");
