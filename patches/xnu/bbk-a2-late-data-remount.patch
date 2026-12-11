@@ -21,12 +21,12 @@
 +	mount_t mp;
 +	int err;
 +
-+	execs++; if (execs <= 3) printf("bbk drop: called exec=%d\n", execs);
-+	if (execs < 5 || execs > 200) {
++	execs++;
++	if (execs > 60) {
 +		return;
 +	}
 +	ctx = vfs_context_current();
-+	if ((err = vnode_lookup("/private/var", 0, &vp, ctx)) != 0) { if (execs <= 16) printf("bbk drop: exec=%d lookup=%d\n", execs, err);
++	if ((err = vnode_lookup("/private/var", 0, &vp, ctx)) != 0) { printf("bbk drop: exec=%d lookup=%d\n", execs, err);
 +		return;
 +	}
 +	mp = vnode_mount(vp);
@@ -34,8 +34,8 @@
 +		err = dounmount(mp, 0, 0, ctx);
 +		printf("bbk data: dropped boot tmpfs on /private/var -> %d (exec=%d)\n",
 +		    err, execs);
-+	} else if (execs == 12) {
-+		printf("bbk data: no tmpfs on /private/var yet (exec=12)\n");
++	} else {
++		printf("bbk drop: exec=%d fstype=%s\n", execs, vfs_statfs(mp)->f_fstypename);
 +	}
 +	vnode_put(vp);
 +}
