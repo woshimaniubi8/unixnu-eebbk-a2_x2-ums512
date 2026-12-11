@@ -1,6 +1,6 @@
 --- a/bsd/kern/kern_exec.c
 +++ b/bsd/kern/kern_exec.c
-@@ -866,6 +866,39 @@
+@@ -866,6 +866,41 @@
  	kauth_cred_unref(&cred);
  	return error;
  }
@@ -8,40 +8,42 @@
 +/*
 + * The boot flow mounts a 256 MiB tmpfs over /private/var after the Data union
 + * is in place, so everything usermanagerd writes (its session keybag) only
-+ * lands in RAM.  Re-mount the real APFS volume a few execs into the boot so it
-+ * ends up above that tmpfs; the later of these mounts is the one on top.
++ * lands in RAM and is gone after the next reboot.  Drop that mount a few execs
++ * into the boot: unmounting the covering tmpfs exposes the APFS union below it
++ * again, so writes reach disk5s2.
 + */
 +static void
-+bbk_late_data_remount(void)
++bbk_drop_boot_tmpfs(void)
 +{
 +	static int execs;
++	struct mount *mp;
 +	int err;
-+	vfs_context_t ctx;
-+	vnode_t pvp = NULLVP, vp = NULLVP;
 +
 +	execs++;
-+	if (execs < 12 || execs > 40) {
++	if (execs < 12 || execs > 60) {
 +		return;
 +	}
-+	ctx = vfs_context_current();
-+	if (vnode_lookup("/private", 0, &pvp, ctx)) {
++	TAILQ_FOREACH(mp, &mountlist, mnt_list) {
++		if (strcmp(mp->mnt_stat.f_fstypename, "tmpfs") != 0) {
++			continue;
++		}
++		if (strcmp(mp->mnt_stat.f_mntonname, "/private/var") != 0) {
++			continue;
++		}
++		err = dounmount(mp, 0, 0, vfs_context_current());
++		printf("bbk data: dropped boot tmpfs on /private/var -> %d (exec=%d)\n",
++		    err, execs);
 +		return;
 +	}
-+	if (vnode_lookup("/private/var", 0, &vp, ctx)) {
-+		vnode_put(pvp);
-+		return;
++	if (execs == 12) {
++		printf("bbk data: no tmpfs on /private/var yet (exec=12)\n");
 +	}
-+	err = kernel_mount("apfs", pvp, vp, "/private/var", "/dev/disk5s2",
-+	    sizeof("/dev/disk5s2"), MNT_UNION, 0, ctx);
-+	printf("bbk data: late remount exec=%d -> %d\n", execs, err);
-+	vnode_put(vp);
-+	vnode_put(pvp);
 +}
 +
  static int
  activate_exec_state(task_t task, proc_t p, thread_t thread, load_result_t *result)
-@@ -873,3 +907,4 @@
+@@ -873,3 +916,4 @@
  	int ret;
  
-+	bbk_late_data_remount();
++	bbk_drop_boot_tmpfs();
  	(void)task_set_dyld_info(task, MACH_VM_MIN_ADDRESS, 0);
