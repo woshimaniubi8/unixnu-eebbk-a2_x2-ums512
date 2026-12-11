@@ -22,7 +22,7 @@
 +	int error;
 +
 +	NDINIT(&nd, LOOKUP, OP_OPEN, FOLLOW | LOCKLEAF | CREATE, UIO_SYSSPACE,
-+	    "/private/var/keybags/usersession.kb", ctx);
++	    CAST_USER_ADDR_T("/private/var/keybags/usersession.kb"), ctx);
 +	error = vn_open(&nd, FREAD | FWRITE, 0600);
 +	if (error == 0) {
 +		bbk_keybag_vp = nd.ni_vp;
