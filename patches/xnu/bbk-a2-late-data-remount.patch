@@ -1,6 +1,6 @@
 --- a/bsd/kern/kern_exec.c
 +++ b/bsd/kern/kern_exec.c
-@@ -866,6 +866,131 @@
+@@ -866,6 +866,134 @@
  	kauth_cred_unref(&cred);
  	return error;
  }
@@ -55,12 +55,15 @@
 +}
 +
 +static vnode_t
-+bbk_tmpfs_keybag(void)
++bbk_tmpfs_keybag(int create)
 +{
 +	vnode_t vp = NULLVP;
++	int error;
 +
-+	if (vnode_lookup("/private/var/keybags/usersession.kb", 0, &vp,
-+	    vfs_context_current()) != 0) {
++	error = vnode_open("/private/var/keybags/usersession.kb",
++	    (create ? O_CREAT : 0) | FREAD | FWRITE, 0600, 0, &vp,
++	    vfs_context_current());
++	if (error) {
 +		return NULLVP;
 +	}
 +	return vp;
@@ -91,7 +94,7 @@
 +	}
 +	/* let the repopulate step finish, then restore the previous session */
 +	delay(155 * 1000 * 1000);
-+	vp = bbk_tmpfs_keybag();
++	vp = bbk_tmpfs_keybag(1);
 +	if (vp != NULLVP && bbk_keybag_vp != NULL) {
 +		bbk_keybag_copy(bbk_keybag_vp, vp, "restore");
 +		vnode_put(vp);
@@ -99,7 +102,7 @@
 +	/* usermanagerd saves its session around the 200 s mark: persist it */
 +	for (i = 0; i < 15; i++) {
 +		delay(20 * 1000 * 1000);
-+		vp = bbk_tmpfs_keybag();
++		vp = bbk_tmpfs_keybag(1);
 +		if (vp == NULLVP) {
 +			printf("bbk data: keybag save lookup miss %d\n", i);
 +			continue;
