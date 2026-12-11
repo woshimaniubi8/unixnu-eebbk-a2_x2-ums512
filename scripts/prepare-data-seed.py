@@ -432,6 +432,12 @@ def seed_launchservices_defaults(tree, seed):
             src = late_plist if extra.endswith("daemons") else disabled
             if src.exists():
                 (dup / src.name).write_bytes(src.read_bytes())
+        # launchd only accepts LaunchDaemon plists owned by root:wheel; the seed is
+        # built as the CI user, so a 501-owned job is silently ignored.
+        for owned in (late_plist, disabled):
+            if owned.exists():
+                for cmd in (["sudo", "chown", "0:0", str(owned)], ["sudo", "chmod", "644", str(owned)]):
+                    subprocess.run(cmd, check=False, capture_output=True)
         for child in sorted(target.iterdir()):
             print(f"seed lsd default: {child.relative_to(mount)}", flush=True)
         interposer = Path(__file__).resolve().parents[1] / "build/bbk-skip-mcm.dylib"
