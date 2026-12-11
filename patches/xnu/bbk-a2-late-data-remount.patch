@@ -1,14 +1,6 @@
 --- a/bsd/kern/kern_exec.c
 +++ b/bsd/kern/kern_exec.c
-@@ -139,6 +139,7 @@
- #include <kern/assert.h>
- #include <kern/task.h>
- #include <kern/thread.h>
-+#include <kern/thread_call.h>
- #include <kern/coalition.h>
- #include <kern/policy_internal.h>
- #include <kern/kalloc.h>
-@@ -866,6 +867,57 @@
+@@ -866,6 +866,66 @@
  	kauth_cred_unref(&cred);
  	return error;
  }
@@ -17,56 +9,65 @@
 + * The boot flow mounts a 256 MiB tmpfs over /private/var and repopulates it
 + * from the OS image, so everything usermanagerd writes (its session keybag)
 + * only lands in RAM and is gone after the next reboot.  Once that boot script
-+ * has finished, force-drop the covering mount: the APFS union underneath
-+ * becomes the top layer again and writes reach disk5s2.
++ * has finished, retry dropping the covering mount until the APFS union
++ * underneath is the top layer again and writes reach disk5s2.
 + */
 +static void
-+bbk_drop_tmpfs_call(void *arg0, void *arg1)
++bbk_drop_tmpfs_thread(void *arg, wait_result_t wr)
 +{
++	extern void delay(int);
 +	vfs_context_t ctx;
 +	vnode_t vp = NULLVP;
 +	mount_t mp;
-+	int err;
++	int err, tries;
 +
-+	ctx = vfs_context_current();
-+	if ((err = vnode_lookup("/private/var", 0, &vp, ctx)) != 0) {
-+		printf("bbk data: tmpfs drop lookup=%d\n", err);
-+		return;
++	delay(240 * 1000 * 1000);
++	for (tries = 0; tries < 20; tries++) {
++		ctx = vfs_context_current();
++		vp = NULLVP;
++		if ((err = vnode_lookup("/private/var", 0, &vp, ctx)) != 0) {
++			printf("bbk data: tmpfs drop lookup=%d\n", err);
++			delay(15 * 1000 * 1000);
++			continue;
++		}
++		mp = vnode_mount(vp);
++		if (!mp || strcmp(vfs_statfs(mp)->f_fstypename, "tmpfs")) {
++			printf("bbk data: tmpfs gone after %d tries (fstype=%s)\n",
++			    tries, mp ? vfs_statfs(mp)->f_fstypename : "?");
++			vnode_put(vp);
++			return;
++		}
++		err = dounmount(mp, 0, 0, ctx);
++		vnode_put(vp);
++		printf("bbk data: tmpfs drop try=%d -> %d\n", tries, err);
++		if (err == 0) {
++			return;
++		}
++		delay(15 * 1000 * 1000);
 +	}
-+	mp = vnode_mount(vp);
-+	if (mp && !strcmp(vfs_statfs(mp)->f_fstypename, "tmpfs")) {
-+		err = dounmount(mp, MNT_FORCE, 0, ctx);
-+		printf("bbk data: dropped boot tmpfs on /private/var -> %d\n", err);
-+	} else {
-+		printf("bbk data: no tmpfs on /private/var (fstype=%s)\n",
-+		    mp ? vfs_statfs(mp)->f_fstypename : "?");
-+	}
-+	vnode_put(vp);
 +}
 +
 +static void
 +bbk_schedule_tmpfs_drop(void)
 +{
 +	static int done;
-+	thread_call_t tc;
++	thread_t th = THREAD_NULL;
 +
 +	if (done) {
 +		return;
 +	}
 +	done = 1;
-+	tc = thread_call_allocate(bbk_drop_tmpfs_call, NULL);
-+	if (tc == NULL) {
-+		printf("bbk data: tmpfs drop call alloc failed\n");
-+		return;
-+	}
-+	if (!thread_call_enter_delayed(tc, (uint64_t)200 * 1000 * 1000 * 1000)) {
-+		printf("bbk data: tmpfs drop already pending\n");
++	if (kernel_thread_start(bbk_drop_tmpfs_thread, NULL, &th) == KERN_SUCCESS &&
++	    th != THREAD_NULL) {
++		thread_deallocate(th);
++	} else {
++		printf("bbk data: tmpfs drop thread failed\n");
 +	}
 +}
 +
  static int
  activate_exec_state(task_t task, proc_t p, thread_t thread, load_result_t *result)
-@@ -874,3 +925,4 @@
+@@ -873,3 +929,4 @@
  	int ret;
  
 +	bbk_schedule_tmpfs_drop();
