@@ -1,49 +1,62 @@
 --- a/bsd/kern/kern_exec.c
 +++ b/bsd/kern/kern_exec.c
-@@ -866,6 +866,41 @@
+@@ -866,6 +866,54 @@
  	kauth_cred_unref(&cred);
  	return error;
  }
  
 +/*
-+ * The boot flow mounts a 256 MiB tmpfs over /private/var after the Data union
-+ * is in place, so everything usermanagerd writes (its session keybag) only
-+ * lands in RAM and is gone after the next reboot.  Drop that covering mount a
-+ * few execs into the boot: with the tmpfs gone the APFS union underneath is
-+ * the top layer again and writes reach disk5s2.
++ * The boot flow mounts a 256 MiB tmpfs over /private/var and repopulates it
++ * from the OS image, so everything usermanagerd writes (its session keybag)
++ * only lands in RAM and is gone after the next reboot.  Once that boot script
++ * has finished, drop the covering mount: the APFS union underneath becomes the
++ * top layer again and writes reach disk5s2.
 + */
 +static void
-+bbk_drop_boot_tmpfs(void)
++bbk_drop_tmpfs_thread(void *arg, wait_result_t wr)
 +{
-+	static int execs;
 +	vfs_context_t ctx;
 +	vnode_t vp = NULLVP;
 +	mount_t mp;
 +	int err;
 +
-+	execs++;
-+	if (execs > 60) {
-+		return;
-+	}
++	IOSleep(240 * 1000);
 +	ctx = vfs_context_current();
-+	if ((err = vnode_lookup("/private/var", 0, &vp, ctx)) != 0) { printf("bbk drop: exec=%d lookup=%d\n", execs, err);
++	if ((err = vnode_lookup("/private/var", 0, &vp, ctx)) != 0) {
++		printf("bbk data: tmpfs drop lookup=%d\n", err);
 +		return;
 +	}
 +	mp = vnode_mount(vp);
 +	if (mp && !strcmp(vfs_statfs(mp)->f_fstypename, "tmpfs")) {
 +		err = dounmount(mp, 0, 0, ctx);
-+		printf("bbk data: dropped boot tmpfs on /private/var -> %d (exec=%d)\n",
-+		    err, execs);
++		printf("bbk data: dropped boot tmpfs on /private/var -> %d\n", err);
 +	} else {
-+		printf("bbk drop: exec=%d fstype=%s\n", execs, vfs_statfs(mp)->f_fstypename);
++		printf("bbk data: no tmpfs on /private/var (fstype=%s)\n",
++		    mp ? vfs_statfs(mp)->f_fstypename : "?");
 +	}
 +	vnode_put(vp);
 +}
 +
++static void
++bbk_schedule_tmpfs_drop(void)
++{
++	static int done;
++	thread_t th = THREAD_NULL;
++
++	if (done) {
++		return;
++	}
++	done = 1;
++	if (kernel_thread_start(bbk_drop_tmpfs_thread, NULL, &th) == KERN_SUCCESS &&
++	    th != THREAD_NULL) {
++		thread_deallocate(th);
++	}
++}
++
  static int
  activate_exec_state(task_t task, proc_t p, thread_t thread, load_result_t *result)
-@@ -873,3 +909,4 @@
+@@ -873,3 +921,4 @@
  	int ret;
  
-+	bbk_drop_boot_tmpfs();
++	bbk_schedule_tmpfs_drop();
  	(void)task_set_dyld_info(task, MACH_VM_MIN_ADDRESS, 0);
