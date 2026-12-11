@@ -1,6 +1,6 @@
 --- a/bsd/kern/kern_exec.c
 +++ b/bsd/kern/kern_exec.c
-@@ -866,6 +866,134 @@
+@@ -866,6 +866,128 @@
  	kauth_cred_unref(&cred);
  	return error;
  }
@@ -78,27 +78,21 @@
 +	mount_t mp;
 +	int i;
 +
-+	/* wait for the tmpfs to show up */
-+	for (i = 0; i < 600; i++) {
-+		ctx = vfs_context_current();
-+		vp = NULLVP;
-+		if (vnode_lookup("/private/var", 0, &vp, ctx) == 0) {
-+			mp = vnode_mount(vp);
-+			if (mp && !strcmp(vfs_statfs(mp)->f_fstypename, "tmpfs")) {
-+				vnode_put(vp);
-+				break;
++	/* the tmpfs appears early but only becomes visible late: poll for the
++	 * keybag path itself, creating it, until it works */
++	delay(140 * 1000 * 1000);
++	for (i = 0; i < 30; i++) {
++		vp = bbk_tmpfs_keybag(1);
++		if (vp != NULLVP) {
++			if (bbk_keybag_vp != NULL) {
++				bbk_keybag_copy(bbk_keybag_vp, vp, "restore");
 +			}
 +			vnode_put(vp);
++			break;
 +		}
-+		delay(1 * 1000 * 1000);
++		delay(10 * 1000 * 1000);
 +	}
-+	/* let the repopulate step finish, then restore the previous session */
-+	delay(155 * 1000 * 1000);
-+	vp = bbk_tmpfs_keybag(1);
-+	if (vp != NULLVP && bbk_keybag_vp != NULL) {
-+		bbk_keybag_copy(bbk_keybag_vp, vp, "restore");
-+		vnode_put(vp);
-+	}
++	printf("bbk data: keybag restore pass done (i=%d)\n", i);
 +	/* usermanagerd saves its session around the 200 s mark: persist it */
 +	for (i = 0; i < 15; i++) {
 +		delay(20 * 1000 * 1000);
