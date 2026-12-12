@@ -67,6 +67,10 @@ on:
         description: Build the writable APFS Data seed from the IPSW OS volume and put it in the payload
         type: boolean
         default: false
+      no_data_seed:
+        description: Build the payload without a Data seed; the real APFS Data volume on eMMC is used instead
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -673,6 +677,15 @@ jobs:
           set -euxo pipefail
           # macOS ships bash 3.2, where expanding an empty array under `set -u`
           # fails; keep the optional argument in a plain string instead.
+          if [ "${{ inputs.no_data_seed }}" = "true" ]; then
+            # The board mounts the real APFS Data volume published by the eMMC
+            # transport.  A payload RAMDisk would make the boot mount helper
+            # take its "encountered ramdisk" path and cover /private/var with a
+            # volatile tmpfs, so this variant carries no seed at all.
+            ./unixnu build payload \
+              --trust-cache build/owner-data-fixture/trustcache.bundle 2>&1 | tee "$GITHUB_WORKSPACE/payload.log"
+            exit 0
+          fi
           if [ "${{ inputs.data_seed }}" != "true" ]; then
             # Derivation runs only need the kernel; the owner Data mount config
             # makes the payload step require a Data seed that is not built here.
