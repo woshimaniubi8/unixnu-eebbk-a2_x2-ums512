@@ -1,6 +1,6 @@
 --- a/bsd/kern/kern_exec.c
 +++ b/bsd/kern/kern_exec.c
-@@ -7640,5 +7640,56 @@
+@@ -7640,5 +7640,53 @@
  	return 0;
  }
 +/* usermanagerd only reaches its "create the default user" path when the
@@ -29,11 +29,8 @@
 +			vnode_t dvp = NULLVP, marker = NULLVP;
 +			if (!vnode_lookup("/private/var/keybags", 0, &dvp, ctx) &&
 +			    !vnode_lookup(paths[0], 0, &marker, ctx)) {
-+				struct componentname cn = {};
-+				cn.cn_nameptr = (char *)"umVolumeMigration-inprogress.kb";
-+				cn.cn_namelen = strlen(cn.cn_nameptr);
-+				cn.cn_flags = 0;
-+				int rm = VOP_REMOVE(dvp, marker, &cn, ctx);
++				extern int unlink1(vfs_context_t, vnode_t, user_addr_t, enum uio_seg, int);
++				int rm = unlink1(ctx, dvp, (user_addr_t)(uintptr_t)"umVolumeMigration-inprogress.kb", UIO_SYSSPACE, 0);
 +				printf("bbk data: migration marker remove=%d\n", rm);
 +				vnode_put(marker);
 +			}
