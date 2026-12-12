@@ -139,6 +139,8 @@ public:
         // The pong port's software keybag advertises this property so
         // MobileKeyBag/keybagd take the volatile software-keybag path instead
         // of requiring a SEP-backed systembag.kb on an unencrypted Data volume.
+        events->setProperty("PongVolatileSoftwareKeybag", kOSBooleanTrue);
+        events->setProperty("EphemeralRAMDataOnly", true);
         setProperty("PongVolatileSoftwareKeybag", kOSBooleanTrue);
         setProperty("EphemeralRAMDataOnly", true);
         registerService();
