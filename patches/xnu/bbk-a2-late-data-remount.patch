@@ -1,6 +1,6 @@
 --- a/bsd/kern/kern_exec.c
 +++ b/bsd/kern/kern_exec.c
-@@ -866,6 +866,224 @@
+@@ -866,6 +866,247 @@
  	kauth_cred_unref(&cred);
  	return error;
  }
@@ -187,6 +187,29 @@
 +	/* SpringBoard reads the setup state when the user unlocks, so make sure the
 +	 * tmpfs view has it too (the boot staging copy does not carry our file). */
 +	bbk_write_setup_done(vfs_context_current());
++
++	/* Persist the setup / SpringBoard preference state the same way: copy the
++	 * union-side copy into the tmpfs at boot, and write the runtime copy back
++	 * so a completed setup survives a reboot. */
++	{
++		static const char *const pref_paths[] = {
++			"/private/var/mobile/Library/Preferences/com.apple.purplebuddy.plist",
++			"/private/var/mobile/Library/Preferences/com.apple.springboard.plist",
++		};
++		int k;
++		for (k = 0; k < 2; k++) {
++			vnode_t uv = NULLVP, tv = NULLVP;
++			if (vnode_open(pref_paths[k], FREAD, 0, 0, &uv,
++			    vfs_context_current()) == 0) {
++				if (vnode_open(pref_paths[k], O_CREAT | FWRITE, 0644, 0,
++				    &tv, vfs_context_current()) == 0) {
++					bbk_keybag_copy(uv, tv, "prefs-restore");
++					vnode_close(tv, FWRITE, vfs_context_current());
++				}
++				vnode_close(uv, FREAD, vfs_context_current());
++			}
++		}
++	}
 +
 +	printf("bbk data: keybag restore pass done (i=%d)\n", i);
 +	/* usermanagerd saves its session around the 200 s mark: persist it */
