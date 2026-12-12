@@ -638,6 +638,30 @@ jobs:
           hdiutil detach "$MOUNT" -force
           echo SEED_DISABLED_PATCHED
 
+      - name: Grow the Data seed for the persistent store
+        if: ${{ inputs.data_seed }}
+        working-directory: UniXNU
+        run: |
+          set -euxo pipefail
+          # RamBlock keeps a persistent overlay only for a sparse disk above
+          # 2 GiB; a 32 MiB dense seed has no store.  Pack the raw seed, grow
+          # its APFS container to 8 GiB and pass the packed result to the
+          # payload.  The volume UUID is preserved.
+          python3 - <<'PY'
+          import sys
+          from pathlib import Path
+          sys.path.insert(0, str(Path('drivers/DarwinBoot/Test').resolve()))
+          import packed_ramdisk
+          base = Path('build/owner-data-fixture/owner-data-32.cdr')
+          packed = base.with_suffix('.dbr')
+          packed_ramdisk.pack(base, packed)
+          print('packed', packed, packed.stat().st_size)
+          PY
+          python3 scripts/seed-data-grow.py --gib 8 \
+            build/owner-data-fixture/owner-data-32.dbr \
+            build/owner-data-fixture/owner-data-8g.dbr
+          ls -l build/owner-data-fixture/owner-data-8g.dbr
+
       - name: Fetch the qualified M220 kernel, ADT and GPU addon
         if: inputs.steps == 'seed only'
         run: |
@@ -692,7 +716,7 @@ jobs:
             echo "derivation run: payload build skipped (no Data seed)" | tee "$GITHUB_WORKSPACE/payload.log"
             exit 0
           fi
-          ./unixnu build payload --data-ramdisk build/owner-data-fixture/owner-data-32.cdr \
+          ./unixnu build payload --data-ramdisk build/owner-data-fixture/owner-data-8g.dbr \
             --trust-cache build/owner-data-fixture/trustcache.bundle 2>&1 | tee "$GITHUB_WORKSPACE/payload.log"
 
       - name: Symbolize the boot UI trace
