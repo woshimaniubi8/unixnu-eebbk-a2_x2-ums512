@@ -174,3 +174,19 @@ sb_exits=0
 即：解锁/主屏切换时画面在持续更新，最好能到 59 fps，平均 14.6 fps——
 瓶颈仍是 eMMC 偶发 200 ms 级读延迟（`bbk emmc: read ... ns=172743115`），
 但已不再是"几秒到几十秒无响应"。
+
+### 冷启动复验（m912/m913）
+
+断电冷启动后：
+
+```
+bbk data: disabled.plist write=0 len=450
+bbk data: setup-done 0 write=0
+bbk data: keybag restore len=892 err=0
+UMD_INIT: LOADED USER SESSIONS
+M127 wifi: OPEN result=0 factory_mac=1
+panic=0
+```
+
+再按 home：`sb_exits=0`（SpringBoard 未退出）。
+即 `SetupDone` 修复在**热启动与冷启动**下都成立。
