@@ -1,10 +1,11 @@
 --- a/bsd/kern/kern_exec.c
 +++ b/bsd/kern/kern_exec.c
-@@ -7534,17 +7534,30 @@
+@@ -7534,17 +7534,32 @@
  	uint64_t base = 0, size = 0;
  	dev_t device = NODEV;
  	int error = EINVAL;
 +	int bbk_real_volume = 0;
++	uint32_t bbk_force_ram = 0;
  	vnode_t data_root = NULLVP;
  	char device_path[64] = "/dev/md0";
  #if defined(XNU_NATIVE_RAM_BLOCK) && XNU_NATIVE_RAM_BLOCK
@@ -12,7 +13,8 @@
  	 * sparse media. A sparse disk has no contiguous logical-byte address. */
 -	if (!native_ram_block_volume_seed(XNU_OWNER_DATA_VOLUME_UUID, &device, device_path,
 -	    sizeof(device_path), &base, &size, native_owner_data_seed_sha256)) { error = ENOENT; goto done; }
-+	if (native_verified_block_volume_device(XNU_OWNER_DATA_VOLUME_UUID, &device,
++	PE_parse_boot_argn("bbk-data-ramblock", &bbk_force_ram, sizeof(bbk_force_ram));
++	if (!bbk_force_ram && native_verified_block_volume_device(XNU_OWNER_DATA_VOLUME_UUID, &device,
 +	    device_path, sizeof(device_path))) {
 +		/* A real APFS Data volume on the eMMC is the persistent store:
 +		 * mount it directly.  A RAM-backed seed under it makes the boot
