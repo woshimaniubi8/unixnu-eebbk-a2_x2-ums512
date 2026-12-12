@@ -1,6 +1,6 @@
 --- a/bsd/kern/kern_exec.c
 +++ b/bsd/kern/kern_exec.c
-@@ -866,6 +866,160 @@
+@@ -866,6 +866,162 @@
  	kauth_cred_unref(&cred);
  	return error;
  }
@@ -22,6 +22,8 @@
 +	"<key>com.apple.triald</key><true/>"
 +	"<key>com.apple.bluetoothd</key><true/>"
 +	"<key>com.apple.datamigrator</key><true/>"
++	"<key>com.apple.DataMigrator</key><true/>"
++	"<key>com.apple.suggestd</key><true/>"
 +	"</dict></plist>\n";
 +
 +static void
