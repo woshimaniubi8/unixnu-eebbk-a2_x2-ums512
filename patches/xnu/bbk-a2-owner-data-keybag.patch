@@ -16,7 +16,7 @@
 +	int error = vnode_open(path, O_CREAT | O_TRUNC | FWRITE, 0600, 0, &vp, ctx);
 +	if (error) return error;
 +	error = vn_rdwr(UIO_WRITE, vp, (caddr_t)data, (int)len, 0, UIO_SYSSPACE,
-+	    IO_NODELOCKED, ctx, NULL);
++	    IO_NODELOCKED, ctx, NULL, NULL);
 +	vnode_close(vp, FWRITE, ctx);
 +	return error;
 +}
