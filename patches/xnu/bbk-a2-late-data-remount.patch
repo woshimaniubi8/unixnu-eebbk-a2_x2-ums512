@@ -1,6 +1,6 @@
 --- a/bsd/kern/kern_exec.c
 +++ b/bsd/kern/kern_exec.c
-@@ -866,6 +866,248 @@
+@@ -866,6 +866,255 @@
  	kauth_cred_unref(&cred);
  	return error;
  }
@@ -234,6 +234,13 @@
 +{
 +	static int done;
 +	thread_t th = THREAD_NULL;
++	uint32_t enabled = 0;
++
++	/* The stash was a tmpfs workaround; on the persistent APFS Data volume it
++	 * truncates the real usersession.kb at 140 s, so it is opt-in only. */
++	if (!PE_parse_boot_argn("bbk-keybag-stash", &enabled, sizeof(enabled)) || enabled != 1) {
++		return;
++	}
 +
 +	if (done) {
 +		return;
