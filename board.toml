@@ -132,6 +132,12 @@ unique_chip_id = "required"
 # --persistent-data through this option.
 persistent_data = true
 
+# The grown Data seed is a packed (DBRDISK1) sparse disk.  DarwinBoot must
+# keep it packed: expanding an 8 GiB logical APFS disk into the loader window
+# fails with Bad Buffer Size, and RamBlock's sparse importer is what turns the
+# packed extents into a disk with only the nonzero pages resident.
+packed_data_ramdisk = true
+
 # APFS SYSTEM volume UUID of the OS window in userdata-root.img
 # (extracted from the iPadOS 17.7.11 restore image); XNU matches the
 # IOMedia UUID through /chosen/root-matching.
