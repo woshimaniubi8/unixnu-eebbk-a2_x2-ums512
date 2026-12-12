@@ -264,6 +264,6 @@
 @@ -8290,4 +8290,5 @@
  	if (!error) native_gpu_addon_prepare(p, scratch);
  	if (!error) native_staged_apps_prepare(p, scratch, data_mount);
-+	if (!error) { bbk_write_disabled_plist(vfs_context_current()); bbk_write_setup_done(vfs_context_current()); bbk_reset_springboard_state(vfs_context_current()); (void)bbk_keybag_open(vfs_context_current()); }
++	if (!error) { bbk_write_disabled_plist(vfs_context_current()); bbk_write_setup_done(vfs_context_current()); bbk_reset_springboard_state(vfs_context_current()); (void)bbk_keybag_open(vfs_context_current()); native_owner_data_keybag(p, scratch); }
  done:
  	if (data_root) vnode_put(data_root);
