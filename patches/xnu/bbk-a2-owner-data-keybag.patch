@@ -58,6 +58,6 @@
 @@ -8290,2 +8290,5 @@
 +	/* The stock Data volume carries no session keybag, which is exactly the
 +	 * state usermanagerd treats as a failed session load. */
-+	if (bbk_real_volume) native_owner_data_keybag(p, scratch);
++	native_owner_data_keybag(p, scratch);
  	native_owner_data_stage = 3;
  	error = vnode_lookup("/private/var", 0, &data_root, vfs_context_current());
