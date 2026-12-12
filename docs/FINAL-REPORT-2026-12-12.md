@@ -190,3 +190,20 @@ panic=0
 
 再按 home：`sb_exits=0`（SpringBoard 未退出）。
 即 `SetupDone` 修复在**热启动与冷启动**下都成立。
+
+### ② 剩余 150 s 的构成（按暂存拷贝的目录统计，m912）
+
+| 目录 | 拷贝文件数 | 占比 |
+| --- | --- | --- |
+| `MobileAsset/PreinstalledAssetsV2` | **8,832** | 60% |
+| `mobile/Library` | 3,624 | 24% |
+| `db/uuidtext` | 458 | 3% |
+| `containers/Shared` | 392 | 3% |
+| `MobileSoftwareUpdate/MobileAsset` | 298 | 2% |
+| `root/Library` | 292 | 2% |
+| 其它 | ~900 | 6% |
+| **合计** | **14,810** | |
+
+结论：只要能让重建脚本跳过 `MobileAsset/PreinstalledAssetsV2`（纯预置素材，缺失不影响桌面），
+这 150 s 就能砍掉一半以上。该目录在 union 上，删/改名都需要在 userspace 侧做，
+或者由内核做递归删除（约 8,800 个文件，代码量不小且要防误删）。
