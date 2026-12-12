@@ -460,8 +460,6 @@ uint64_t bbkStoreReserveBytes()
     return static_cast<uint64_t>(mib) << 20;
 }
 
-} // namespace
-
 // Flatten the NUL-separated compatible list for the boot log.
 void formatCompatible(OSData *compatible, char *buffer, size_t size)
 {
