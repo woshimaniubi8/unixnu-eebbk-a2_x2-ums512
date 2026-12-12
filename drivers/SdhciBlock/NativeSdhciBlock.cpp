@@ -943,7 +943,7 @@ bool NativeSdhciBlock::storeWrite(uint64_t lba, uint32_t blocks, const void *sou
 {
     if (!online || !blocks || blocks > kMaxReadBlocks || !source) return false;
     IOLockLock(gate);
-    memcpy(sectorData(), source, static_cast<size_t>(blocks) * kBlockBytes);
+    memcpy(const_cast<uint8_t *>(sectorData()), source, static_cast<size_t>(blocks) * kBlockBytes);
     const bool ok = writeBlocks(lba, blocks);
     IOLockUnlock(gate);
     return ok;
@@ -1668,7 +1668,7 @@ extern "C" int native_ufs_store_open(uint64_t blocks, uint64_t *firstLba, const 
                     if (firstLba) {
                         *firstLba = gBbkStoreFirstBlock4k;
                     }
-                    ++native_sdhci_store_opens;
+                    __atomic_fetch_add(&native_sdhci_store_opens, 1, __ATOMIC_RELAXED);
                     native_sdhci_store_first_lba = gBbkStoreFirstBlock4k;
                     native_sdhci_store_blocks = blocks;
                     IOLog("bbk data: persist mode=%u window lba=0x%llx blocks=%llu (%llu MiB) reserve=%llu MiB image=%llu MiB\n",
@@ -1707,16 +1707,16 @@ static int bbkStoreTransfer(uint64_t relative, uint32_t blocks, void *destinatio
             ? gBbkStoreHost->storeWrite(lba, chunk * 8, source)
             : gBbkStoreHost->storeRead(lba, chunk * 8, destination);
         if (!ok) {
-            ++native_sdhci_store_errors;
+            __atomic_fetch_add(&native_sdhci_store_errors, 1, __ATOMIC_RELAXED);
             IOLog("bbk data: persist %s failed rel=0x%llx blocks=%u\n",
                   write ? "write" : "read", static_cast<unsigned long long>(relative), chunk);
             return 0;
         }
         if (write) {
-            ++native_sdhci_store_writes;
+            __atomic_fetch_add(&native_sdhci_store_writes, 1, __ATOMIC_RELAXED);
             source = static_cast<const uint8_t *>(source) + static_cast<size_t>(chunk) * 4096U;
         } else {
-            ++native_sdhci_store_reads;
+            __atomic_fetch_add(&native_sdhci_store_reads, 1, __ATOMIC_RELAXED);
             destination = static_cast<uint8_t *>(destination) + static_cast<size_t>(chunk) * 4096U;
         }
         relative += chunk;
@@ -1747,7 +1747,7 @@ extern "C" int native_ufs_store_sync(void)
         return 0;
     }
     if (!gBbkStoreHost->storeFlush()) {
-        ++native_sdhci_store_errors;
+        __atomic_fetch_add(&native_sdhci_store_errors, 1, __ATOMIC_RELAXED);
         return 0;
     }
     return 1;
