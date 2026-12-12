@@ -9,6 +9,17 @@
 + * then creates it in the writable layer instead of reading back a stale copy
 + * from the read-only seed layer, which is exactly what made the saved session
 + * never load on the following boot. */
++static int
++native_keybag_write(const char *path, const void *data, size_t len, vfs_context_t ctx)
++{
++	vnode_t vp = NULLVP;
++	int error = vnode_open(path, O_CREAT | O_TRUNC | FWRITE, 0600, 0, &vp, ctx);
++	if (error) return error;
++	error = vn_rdwr(UIO_WRITE, vp, (caddr_t)data, (int)len, 0, UIO_SYSSPACE,
++	    IO_NODELOCKED, ctx, NULL);
++	vnode_close(vp, FWRITE, ctx);
++	return error;
++}
 +static void
 +native_owner_data_keybag(proc_t p, user_addr_t scratch)
 +{
@@ -31,17 +42,6 @@
 +		0x00,0x00,0x00,0x00,0x00,0x00,0x01,0x01,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x07,
 +		0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x49,
 +	};
-+static int
-+native_keybag_write(const char *path, const void *data, size_t len, vfs_context_t ctx)
-+{
-+	vnode_t vp = NULLVP;
-+	int error = vnode_open(path, O_CREAT | O_TRUNC | FWRITE, 0600, 0, &vp, ctx);
-+	if (error) return error;
-+	error = vn_rdwr(UIO_WRITE, vp, (caddr_t)data, (int)len, 0, UIO_SYSSPACE,
-+	    IO_NODELOCKED, ctx, NULL);
-+	vnode_close(vp, FWRITE, ctx);
-+	return error;
-+}
 +	vfs_context_t ctx = vfs_context_current();
 +	vnode_t session = NULLVP;
 +	if (!vnode_lookup("/private/var/keybags/usersession.kb", 0, &session, ctx)) {
