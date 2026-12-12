@@ -1668,7 +1668,10 @@ extern "C" int native_ufs_store_open(uint64_t blocks, uint64_t *firstLba, const 
         reason = "already open";
     } else {
         const uint64_t firstByte = gBbkStoreGeometry.userdataFirst * kBlockBytes;
-        const uint64_t endByte = (gBbkStoreGeometry.userdataLast + 1) * kBlockBytes;
+        // The GPT partition end is 512-byte aligned, not 4096-byte aligned
+        // (this board's userdata ends at 0x...E00).  Round the window end down
+        // to a 4 KiB boundary; the last partial block stays unused.
+        const uint64_t endByte = ((gBbkStoreGeometry.userdataLast + 1) * kBlockBytes) & ~4095ULL;
         const uint64_t partition = endByte > firstByte ? endByte - firstByte : 0;
         const uint64_t reserve = bbkStoreReserveBytes();
         const uint64_t image = (gBbkStoreGeometry.imageBytes + 4095ULL) & ~4095ULL;
