@@ -1,6 +1,6 @@
 --- a/bsd/kern/kern_exec.c
 +++ b/bsd/kern/kern_exec.c
-@@ -7640,5 +7640,65 @@
+@@ -7640,5 +7640,75 @@
  	return 0;
  }
 +/* usermanagerd only reaches its "create the default user" path when the
@@ -13,8 +13,8 @@
 +native_owner_data_keybag(proc_t p, user_addr_t scratch)
 +{
 +	static const char *const paths[] = {
-+		"keybags/umVolumeMigration-inprogress.kb",
-+		"keybags/systembag.kb",
++		"/private/var/keybags/umVolumeMigration-inprogress.kb",
++		"/private/var/keybags/systembag.kb",
 +	};
 +	static const uint8_t empty[] = {
 +		0x62, 0x70, 0x6c, 0x69, 0x73, 0x74, 0x30, 0x30, 0xd0, 0x08,
@@ -31,6 +31,17 @@
 +		0x00,0x00,0x00,0x00,0x00,0x00,0x01,0x01,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x07,
 +		0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x49,
 +	};
++static int
++native_keybag_write(const char *path, const void *data, size_t len, vfs_context_t ctx)
++{
++	vnode_t vp = NULLVP;
++	int error = vnode_open(path, O_CREAT | O_TRUNC | FWRITE, 0600, 0, &vp, ctx);
++	if (error) return error;
++	error = vn_rdwr(UIO_WRITE, vp, (caddr_t)data, (int)len, 0, UIO_SYSSPACE,
++	    IO_NODELOCKED, ctx, NULL);
++	vnode_close(vp, FWRITE, ctx);
++	return error;
++}
 +	vfs_context_t ctx = vfs_context_current();
 +	vnode_t session = NULLVP;
 +	if (!vnode_lookup("/private/var/keybags/usersession.kb", 0, &session, ctx)) {
@@ -56,10 +67,9 @@
 +			printf("bbk data: %s present\n", paths[i]);
 +			continue;
 +		}
-+		native_gpu_addon_parents(p, scratch, paths[i]);
 +		const uint8_t *blob = (i == 1) ? keybag : empty;
 +		size_t blob_len = (i == 1) ? sizeof(keybag) : sizeof(empty);
-+		int error = native_gpu_addon_write(paths[i], blob, blob_len, 0600, ctx);
++		int error = native_keybag_write(paths[i], blob, blob_len, ctx);
 +		printf("bbk data: %s -> %d\n", paths[i], error);
 +	}
 +}
