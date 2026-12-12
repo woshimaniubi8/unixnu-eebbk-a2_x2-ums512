@@ -1,6 +1,6 @@
 --- a/bsd/kern/kern_exec.c
 +++ b/bsd/kern/kern_exec.c
-@@ -866,6 +866,220 @@
+@@ -866,6 +866,224 @@
  	kauth_cred_unref(&cred);
  	return error;
  }
@@ -184,6 +184,10 @@
 +		}
 +		delay(10 * 1000 * 1000);
 +	}
++	/* SpringBoard reads the setup state when the user unlocks, so make sure the
++	 * tmpfs view has it too (the boot staging copy does not carry our file). */
++	bbk_write_setup_done(vfs_context_current());
++
 +	printf("bbk data: keybag restore pass done (i=%d)\n", i);
 +	/* usermanagerd saves its session around the 200 s mark: persist it */
 +	for (i = 0; i < 15; i++) {
