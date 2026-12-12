@@ -267,7 +267,9 @@ public:
           // 125/127 are the two halves of the identity migration the update-install
           // path runs; there is no keybag to move on this board, so report that the
           // migration finished instead of failing the whole boot task.
-          case 125: case 127:
+          // 135 is the Enhanced-APFS keybag-cookie setter; there is no SEP
+          // cookie to store, so accept it instead of failing keybagd's save.
+          case 125: case 127: case 135:
               args->scalarOutputCount = 0;
               rc = kIOReturnSuccess;
               break;
