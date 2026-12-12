@@ -1,0 +1,10 @@
+--- a/bsd/kern/bsd_init.c
++++ b/bsd/kern/bsd_init.c
+@@ -553,2 +553,4 @@
+ extern void native_legacy_display_probe(void);
++__attribute__((weak)) void native_legacy_display_probe(void) {}
+ native_legacy_display_probe();
+@@ -1302,2 +1302,4 @@
+ extern void native_legacy_display_late_probe(void);
++__attribute__((weak)) void native_legacy_display_late_probe(void) {}
+ native_legacy_display_late_probe();
