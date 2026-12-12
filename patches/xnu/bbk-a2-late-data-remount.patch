@@ -1,6 +1,6 @@
 --- a/bsd/kern/kern_exec.c
 +++ b/bsd/kern/kern_exec.c
-@@ -866,6 +866,247 @@
+@@ -866,6 +866,248 @@
  	kauth_cred_unref(&cred);
  	return error;
  }
@@ -24,6 +24,7 @@
 +	"<key>com.apple.datamigrator</key><true/>"
 +	"<key>com.apple.DataMigrator</key><true/>"
 +	"<key>com.apple.suggestd</key><true/>"
++	"<key>com.apple.watchdogd</key><true/>"
 +	"</dict></plist>\n";
 +
 +static const char bbk_setup_done_plist[] =
