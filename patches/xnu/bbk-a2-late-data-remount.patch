@@ -1,6 +1,6 @@
 --- a/bsd/kern/kern_exec.c
 +++ b/bsd/kern/kern_exec.c
-@@ -866,6 +866,162 @@
+@@ -866,6 +866,183 @@
  	kauth_cred_unref(&cred);
  	return error;
  }
@@ -25,6 +25,27 @@
 +	"<key>com.apple.DataMigrator</key><true/>"
 +	"<key>com.apple.suggestd</key><true/>"
 +	"</dict></plist>\n";
++
++static void
++bbk_reset_springboard_state(vfs_context_t ctx)
++{
++	static const char *const paths[] = {
++		"/private/var/mobile/Library/Preferences/com.apple.springboard.plist",
++		"/private/var/mobile/Library/SpringBoard/IconState.plist",
++		"/private/var/mobile/Library/SpringBoard/DesiredIconState.plist",
++	};
++	vnode_t vp;
++	int i, error;
++
++	for (i = 0; i < (int)(sizeof(paths) / sizeof(paths[0])); i++) {
++		vp = NULLVP;
++		error = vnode_open(paths[i], FWRITE | O_TRUNC, 0, 0, &vp, ctx);
++		if (error == 0) {
++			vnode_close(vp, FWRITE, ctx);
++		}
++		printf("bbk data: sb-state %d -> %d\n", i, error);
++	}
++}
 +
 +static void
 +bbk_write_disabled_plist(vfs_context_t ctx)
@@ -171,6 +192,6 @@
 @@ -8290,4 +8290,5 @@
  	if (!error) native_gpu_addon_prepare(p, scratch);
  	if (!error) native_staged_apps_prepare(p, scratch, data_mount);
-+	if (!error) { bbk_write_disabled_plist(vfs_context_current()); (void)bbk_keybag_open(vfs_context_current()); }
++	if (!error) { bbk_write_disabled_plist(vfs_context_current()); bbk_reset_springboard_state(vfs_context_current()); (void)bbk_keybag_open(vfs_context_current()); }
  done:
  	if (data_root) vnode_put(data_root);
