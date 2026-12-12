@@ -41,7 +41,7 @@ diff --git a/drivers/RamBlock/NativeRamBlock.cpp b/drivers/RamBlock/NativeRamBlo
      IODTFreeLoaderInfo("PackedRAMDisk", reinterpret_cast<void *>(physical), static_cast<int>(bytes));
      native_ram_block_seed_released = static_cast<uint32_t>(bytes >> 12);
    }
-@@ -715,3 +715,9 @@
+@@ -715,3 +715,10 @@
    *base=0;*bytes=0;memset(digest,0,32);
    return selectVolumeSeed(uuid,device,path,size,base,bytes,digest);
  }
