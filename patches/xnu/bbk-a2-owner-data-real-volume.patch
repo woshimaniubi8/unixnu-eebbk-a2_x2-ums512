@@ -1,6 +1,6 @@
 --- a/bsd/kern/kern_exec.c
 +++ b/bsd/kern/kern_exec.c
-@@ -7534,17 +7534,28 @@
+@@ -7534,17 +7534,30 @@
  	uint64_t base = 0, size = 0;
  	dev_t device = NODEV;
  	int error = EINVAL;
@@ -14,8 +14,10 @@
 -	    sizeof(device_path), &base, &size, native_owner_data_seed_sha256)) { error = ENOENT; goto done; }
 +	if (native_verified_block_volume_device(XNU_OWNER_DATA_VOLUME_UUID, &device,
 +	    device_path, sizeof(device_path))) {
-+		/* A real APFS volume on an eMMC partition publishes the IOMedia
-+		 * disk node usermanagerd needs; the RamBlock device does not. */
++		/* A real APFS Data volume on the eMMC is the persistent store:
++		 * mount it directly.  A RAM-backed seed under it makes the boot
++		 * mount helper take its "encountered ramdisk" path and cover
++		 * /private/var with a volatile tmpfs. */
 +		base = 0;
 +		size = 0;
 +		bbk_real_volume = 1;
@@ -32,34 +34,12 @@
  #else
  	device = mdevlookup(0);
  	if (device == NODEV || mdevgetrange(0, &base, &size) || base < VM_MIN_KERNEL_ADDRESS ||
-@@ -7575,6 +7586,44 @@
+@@ -7575,6 +7586,22 @@
  	    (error = copyout(payload, request.data, sizeof(payload)))) goto done;
  	native_owner_data_stage = 2;
-+	if (bbk_real_volume) {
-+		char bbk_seed_path[64] = {0};
-+		dev_t bbk_seed_device = NODEV;
-+		uint64_t bbk_seed_base = 0, bbk_seed_size = 0;
-+		if (native_ram_block_volume_seed("11111111-2222-3333-4444-555555555555",
-+		    &bbk_seed_device, bbk_seed_path, sizeof(bbk_seed_path),
-+		    &bbk_seed_base, &bbk_seed_size, native_owner_data_seed_sha256)) {
-+			struct mount_args bbk_seed_request = request;
-+			int32_t bbk_seed_result = 0;
-+			bbk_seed_request.flags = MNT_RDONLY;
-+			if (!copyout(bbk_seed_path, spec, strlen(bbk_seed_path) + 1) &&
-+			    !copyout(payload, request.data, sizeof(payload))) {
-+				int bbk_seed_error = mount(p, &bbk_seed_request, &bbk_seed_result);
-+				printf("bbk data: seed layer mount %d\n", bbk_seed_error);
-+				if (!bbk_seed_error) {
-+					request.flags |= MNT_UNION;
-+					if (copyout(device_path, spec, strlen(device_path) + 1) ||
-+					    copyout(payload, request.data, sizeof(payload))) goto done;
-+				}
-+			}
-+		}
-+	}
  	error = mount(p, &request, &result);
 +	if (error && bbk_real_volume) {
-+	printf("bbk data: real volume mount failed error=%d, falling back to ram block\n", error);
++		printf("bbk data: real volume mount failed error=%d, falling back to ram block\n", error);
 +		/* The real volume resolved but would not mount: retry with the
 +		 * RamBlock seed, which keeps its own volume UUID. */
 +		bbk_real_volume = 0;
