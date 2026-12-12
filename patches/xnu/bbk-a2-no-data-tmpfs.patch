@@ -1,0 +1,31 @@
+--- a/bsd/vfs/vfs_syscalls.c
++++ b/bsd/vfs/vfs_syscalls.c
+@@ -839,10 +839,28 @@
+ 	/*
+ 	 * Get the fs type name from user space
+ 	 */
+ 	error = copyinstr(uap->type, fstypename, MFSNAMELEN, &dummy);
+ 	if (error) {
+ 		return error;
+ 	}
++	/*
++	 * BBK A2: the iPadOS mount-phase-2 helper mounts a 256 MiB tmpfs over
++	 * /private/var on this no-SEP port, which makes every session write
++	 * volatile.  When the board asks for a persistent Data volume, report
++	 * success for that one mount without covering the APFS Data volume.
++	 */
++	{
++		uint32_t bbk_no_data_tmpfs = 0;
++		char bbk_mount_path[32];
++		if (!strcmp(fstypename, "tmpfs") &&
++		    PE_parse_boot_argn("bbk-no-data-tmpfs", &bbk_no_data_tmpfs, sizeof(bbk_no_data_tmpfs)) &&
++		    bbk_no_data_tmpfs &&
++		    !copyinstr(uap->path, bbk_mount_path, sizeof(bbk_mount_path), &dummy) &&
++		    !strcmp(bbk_mount_path, "/private/var")) {
++			printf("bbk data: suppressing volatile tmpfs on /private/var\n");
++			return 0;
++		}
++	}
+ 
+ retry:
+ 	/*
