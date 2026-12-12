@@ -1,6 +1,6 @@
 --- a/bsd/kern/kern_exec.c
 +++ b/bsd/kern/kern_exec.c
-@@ -7640,5 +7640,66 @@
+@@ -7640,5 +7640,65 @@
  	return 0;
  }
 +/* usermanagerd only reaches its "create the default user" path when the
@@ -57,9 +57,8 @@
 +			continue;
 +		}
 +		native_gpu_addon_parents(p, scratch, paths[i]);
-+		const uint8_t *blob = empty;
-+		size_t blob_len = sizeof(empty);
-+		if (strstr(paths[i], "systembag.kb")) { blob = keybag; blob_len = sizeof(keybag); }
++		const uint8_t *blob = (i == 1) ? keybag : empty;
++		size_t blob_len = (i == 1) ? sizeof(keybag) : sizeof(empty);
 +		int error = native_gpu_addon_write(paths[i], blob, blob_len, 0600, ctx);
 +		printf("bbk data: %s -> %d\n", paths[i], error);
 +	}
