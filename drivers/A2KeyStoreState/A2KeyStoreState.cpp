@@ -136,7 +136,11 @@ public:
             IOLog("bbk aks: event service start failed\n");
             return false;
         }
-        setProperty("EphemeralRAMDataOnly", false);
+        // The pong port's software keybag advertises this property so
+        // MobileKeyBag/keybagd take the volatile software-keybag path instead
+        // of requiring a SEP-backed systembag.kb on an unencrypted Data volume.
+        setProperty("PongVolatileSoftwareKeybag", kOSBooleanTrue);
+        setProperty("EphemeralRAMDataOnly", true);
         registerService();
         IOLog("M145 aks: original upstream software-wrap=1 identity=factory-bluetooth bytes=%u profile=persistent-software-wrap class=%s\n",
               (unsigned)deviceIdentityBytes, events->getMetaClass()->getClassName());
