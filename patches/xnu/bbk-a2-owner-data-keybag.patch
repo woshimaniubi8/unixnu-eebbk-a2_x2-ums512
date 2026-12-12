@@ -13,8 +13,8 @@
 +native_owner_data_keybag(proc_t p, user_addr_t scratch)
 +{
 +	static const char *const paths[] = {
-+		"/private/var/keybags/umVolumeMigration-inprogress.kb",
-+		"/private/var/keybags/systembag.kb",
++		"keybags/umVolumeMigration-inprogress.kb",
++		"keybags/systembag.kb",
 +	};
 +	static const uint8_t empty[] = {
 +		0x62, 0x70, 0x6c, 0x69, 0x73, 0x74, 0x30, 0x30, 0xd0, 0x08,
