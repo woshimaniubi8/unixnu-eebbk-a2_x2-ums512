@@ -41,6 +41,7 @@
 #include <IOKit/IODeviceMemory.h>
 #include <IOKit/IOLib.h>
 #include <IOKit/storage/IOBlockStorageDevice.h>
+#include <IOKit/storage/IOStorageDeviceCharacteristics.h>
 #include <libkern/c++/OSData.h>
 #include <libkern/c++/OSDictionary.h>
 #include <libkern/c++/OSIterator.h>
@@ -1247,6 +1248,29 @@ bool NativeSdhciBlock::start(IOService *provider)
     if (!IOBlockStorageDevice::start(provider)) {
         IOLog("NativeSdhciBlock: IOBlockStorageDevice::start failed\n");
         return false;
+    }
+    // Publish the same device characteristics a real internal eMMC reports.
+    // Without "Medium Type = Solid State" the boot mount helper treats this
+    // transport as a RAM disk, takes its "encountered ramdisk" path and
+    // covers /private/var with a volatile tmpfs.
+    {
+        OSDictionary *characteristics = OSDictionary::withCapacity(4);
+        if (characteristics) {
+            OSString *vendor = OSString::withCString("Unisoc");
+            OSString *product = OSString::withCString("UMS512 SDHCI eMMC");
+            OSString *revision = OSString::withCString("SDHCR11");
+            OSString *medium = OSString::withCString(kIOPropertyMediumTypeSolidStateKey);
+            if (vendor) characteristics->setObject(kIOPropertyVendorNameKey, vendor);
+            if (product) characteristics->setObject(kIOPropertyProductNameKey, product);
+            if (revision) characteristics->setObject(kIOPropertyProductRevisionLevelKey, revision);
+            if (medium) characteristics->setObject(kIOPropertyMediumTypeKey, medium);
+            setProperty(kIOPropertyDeviceCharacteristicsKey, characteristics);
+            OSSafeReleaseNULL(medium);
+            OSSafeReleaseNULL(revision);
+            OSSafeReleaseNULL(product);
+            OSSafeReleaseNULL(vendor);
+            characteristics->release();
+        }
     }
     if (provider->getResources() != kIOReturnSuccess) {
         IOLog("NativeSdhciBlock: the platform device has no memory resource\n");
