@@ -22,34 +22,16 @@ uint8_t deviceIdentity[6] = {};
 size_t deviceIdentityBytes;
 volatile SInt32 calls, opened, refused;
 
-bool ephemeralRamData()
+bool stateRequested()
 {
     unsigned optIn = 0;
     if (!PE_parse_boot_argn("bbk-aks-state", &optIn, sizeof(optIn)) || optIn != 1) return false;
-    IORegistryEntry *chosen = IORegistryEntry::fromPath("/chosen", gIODTPlane);
-    if (!chosen) return false;
-    auto *ephemeral = OSDynamicCast(OSData, chosen->getProperty("ephemeral-storage"));
-    uint32_t flag = 0, flagRaw = 0;
-    if (ephemeral && ephemeral->getLength() == sizeof(flagRaw)) {
-        memcpy(&flagRaw, ephemeral->getBytesNoCopy(), sizeof(flagRaw));
-        // Device-tree cells are big endian: <1> arrives as 0x01000000 here.
-        flag = __builtin_bswap32(flagRaw);
-    }
-    IORegistryEntry *memory = chosen->childFromPath("memory-map", gIODTPlane);
-    auto *ramdisk = memory ? OSDynamicCast(OSData, memory->getProperty("RAMDisk")) : nullptr;
-    uint64_t range[2] = {};
-    if (ramdisk && ramdisk->getLength() == sizeof(range)) memcpy(range, ramdisk->getBytesNoCopy(), sizeof(range));
-    if (memory) memory->release();
-    chosen->release();
-    // This board ships an unencrypted APFS Data seed as the RAM disk; any
-    // non-empty RAM disk range is accepted so the profile does not depend on
-    // the seed's exact byte size.
-    IOLog("bbk aks: optin=%u flag=%u raw=%08x ramdisk=%llx/%llx\n", optIn, flag, flagRaw,
-          (unsigned long long)range[0], (unsigned long long)range[1]);
-    // The chosen-node flag is not produced by every ADT build, so the explicit
-    // boot-arg opt-in plus a live RAM disk is what selects this profile.
-    (void)flag; (void)flagRaw;
-    return optIn == 1 && range[0] != 0 && range[1] != 0 && range[0] + range[1] > range[0];
+    // The software-wrapped AppleKeyStore is independent of where /private/var
+    // lives.  Requiring a RAM Data seed here made a persistent APFS Data
+    // volume impossible: with no RAM disk the state service stayed unpublished
+    // and the boot mount helper covered /private/var with a volatile tmpfs.
+    IOLog("bbk aks: optin=%u profile=persistent-software-wrap\n", optIn);
+    return true;
 }
 
 bool readFactoryIdentity()
@@ -121,8 +103,8 @@ class NativeA2KeyStoreState final : public IOService {
 public:
     bool start(IOService *provider) override
     {
-        if (!ephemeralRamData()) {
-            IOLog("bbk aks: not published; explicit ephemeral RAM Data profile required\n");
+        if (!stateRequested()) {
+            IOLog("bbk aks: not published; bbk-aks-state=1 required\n");
             return false;
         }
         if (!IOService::start(provider)) return false;
@@ -154,9 +136,9 @@ public:
             IOLog("bbk aks: event service start failed\n");
             return false;
         }
-        setProperty("EphemeralRAMDataOnly", true);
+        setProperty("EphemeralRAMDataOnly", false);
         registerService();
-        IOLog("M145 aks: original upstream software-wrap=1 identity=factory-bluetooth bytes=%u profile=ephemeral-ram-data class=%s\n",
+        IOLog("M145 aks: original upstream software-wrap=1 identity=factory-bluetooth bytes=%u profile=persistent-software-wrap class=%s\n",
               (unsigned)deviceIdentityBytes, events->getMetaClass()->getClassName());
         return true;
     }
