@@ -41,23 +41,14 @@ diff --git a/drivers/RamBlock/NativeRamBlock.cpp b/drivers/RamBlock/NativeRamBlo
      IODTFreeLoaderInfo("PackedRAMDisk", reinterpret_cast<void *>(physical), static_cast<int>(bytes));
      native_ram_block_seed_released = static_cast<uint32_t>(bytes >> 12);
    }
-@@ -715,3 +715,19 @@
+@@ -715,3 +715,9 @@
    *base=0;*bytes=0;memset(digest,0,32);
    return selectVolumeSeed(uuid,device,path,size,base,bytes,digest);
  }
 +
-+// The BBK A2 kernel links RamBlock without a persistent-store provider and
-+// without the loader-memory release patch.  The weak_import declarations do
-+// not survive XNU's static link (ld reports them as undefined), so provide
-+// the volatile-disk behaviour directly: mode 0 makes attachStore() keep the
-+// RAM-only disk, and a false release keeps the seed pages mapped.
++// The BBK A2 kernel links RamBlock without the loader-memory release patch.
++// The persistent-store hooks are provided by drivers/SdhciBlock
++// (native_ufs_store_*), so only the loader-memory helper is stubbed here.
 +extern "C" {
 +bool ml_static_mfree_prepare(vm_offset_t, vm_size_t) { return false; }
-+unsigned native_ufs_store_mode(void) { return 0; }
-+int native_ufs_store_open(uint64_t, uint64_t *, const char **) { return 0; }
-+int native_ufs_store_read(uint64_t, uint32_t, void *) { return 0; }
-+int native_ufs_store_write(uint64_t, uint32_t, const void *) { return 0; }
-+int native_ufs_store_write_cached(uint64_t, uint32_t, const void *) { return 0; }
-+int native_ufs_store_sync(void) { return 0; }
-+unsigned native_ufs_store_gpt_check(void) { return 0; }
 +}

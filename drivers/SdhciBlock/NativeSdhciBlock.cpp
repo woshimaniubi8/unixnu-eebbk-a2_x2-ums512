@@ -1739,6 +1739,14 @@ extern "C" int native_ufs_store_write(uint64_t relative, uint32_t blocks, const 
     return bbkStoreTransfer(relative, blocks, nullptr, source, true);
 }
 
+// A board that lets the medium cache the page returns from this variant and
+// flushes in native_ufs_store_sync.  This controller writes with the eMMC
+// transfer path and already flushes in sync, so both entry points are equal.
+extern "C" int native_ufs_store_write_cached(uint64_t relative, uint32_t blocks, const void *source)
+{
+    return native_ufs_store_write(relative, blocks, source);
+}
+
 extern "C" int native_ufs_store_sync(void)
 {
     if (bbkStoreMode() != 2 || !gBbkStoreBlocks4k || !gBbkStoreHost) {
