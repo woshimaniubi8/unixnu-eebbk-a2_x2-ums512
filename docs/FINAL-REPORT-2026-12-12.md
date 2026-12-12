@@ -163,3 +163,14 @@ M126 bt: init opcode=0xfca0/fca2/fca1/0c03 result=0 complete=1
 
 根因：设备从未完成设置流程，SpringBoard 在解锁→主屏这一步检查 `SetupDone`，缺失即 `exit(1)`。
 与会话、看门狗、I/O 均无关。
+
+### 解锁动画帧率（按 home 后 45 秒窗口，m911）
+
+```
+frames=5   avg=68.6 ms (14.6 fps)   min=16.8 ms (59 fps)   max=136 ms
+sb_exits=0
+```
+
+即：解锁/主屏切换时画面在持续更新，最好能到 59 fps，平均 14.6 fps——
+瓶颈仍是 eMMC 偶发 200 ms 级读延迟（`bbk emmc: read ... ns=172743115`），
+但已不再是"几秒到几十秒无响应"。
