@@ -138,3 +138,28 @@ M126 bt: init opcode=0xfca0/fca2/fca1/0c03 result=0 complete=1
    所以禁用名单改为内核写 union。
 3. `dounmount` 摘 tmpfs 会挂死（vnode 引用排空），不可用。
 4. 桌面停驻与交互流畅度需用户目视确认。
+
+---
+
+## 补充（2026-12-12 14:10）：① 的决定性修复 —— purplebuddy SetupDone
+
+用户提示"设备没走过激活/设置流程"后，在 `native_owner_data_prepare()` 里补写：
+
+```
+/private/var/mobile/Library/Preferences/com.apple.purplebuddy.plist
+/private/var/root/Library/Preferences/com.apple.purplebuddy.plist
+  SetupDone = true
+  SetupFinishedAllSteps = true
+  SetupLastExit = 0
+```
+
+### 前后对比（同一操作：按 home）
+
+| | 修复前 | 修复后 |
+| --- | --- | --- |
+| SpringBoard | `M141 sb exit: pid=480 raw=0x100 exited=1 status=1` → launchd 重启（480→493） | **无退出**，pid 31 持续存活 |
+| 画面 | 转圈后回锁屏 | `M151 display` 持续出帧（13–88 ms/帧） |
+| 5 分钟稳定性 | — | `sb_exits=0` |
+
+根因：设备从未完成设置流程，SpringBoard 在解锁→主屏这一步检查 `SetupDone`，缺失即 `exit(1)`。
+与会话、看门狗、I/O 均无关。
