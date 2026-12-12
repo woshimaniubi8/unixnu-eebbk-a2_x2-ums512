@@ -70,6 +70,16 @@ volatile uint32_t native_sdhci_read_requests = 0;
 volatile uint32_t native_sdhci_read_failures = 0;
 volatile uint64_t native_sdhci_sectors = 0;
 volatile uint64_t native_sdhci_mmio_physical = 0;
+// Persistent Data store window (board side of the official native_ufs_store
+// interface that RamBlock's PersistOverlay consumes).
+volatile uint32_t native_sdhci_store_mode = 0;
+volatile uint64_t native_sdhci_store_first_lba = 0;
+volatile uint64_t native_sdhci_store_blocks = 0;
+volatile uint32_t native_sdhci_store_opens = 0;
+volatile uint32_t native_sdhci_store_reads = 0;
+volatile uint32_t native_sdhci_store_writes = 0;
+volatile uint32_t native_sdhci_store_errors = 0;
+volatile uint32_t native_sdhci_ext_csd_cache = 0;
 
 // Defined further down; declared here so the manifest digest provider can
 // resolve a volume UUID to its BSD device.
@@ -287,7 +297,17 @@ public:
                               IOStorageAttributes *attributes,
                               IOStorageCompletion *completion) override;
 
+    // Raw absolute-sector access for the persistent Data store.  The store
+    // window lies at the end of the userdata partition, outside every SHNGROOT
+    // window, so it cannot go through the public block range.  It shares this
+    // instance's transfer buffer and therefore takes the same request gate.
+    bool storeRead(uint64_t lba, uint32_t blocks, void *destination);
+    bool storeWrite(uint64_t lba, uint32_t blocks, const void *source);
+    bool storeFlush();
+    bool storeOnline() const { return online; }
+
 private:
+    bool commandNoData(uint32_t commandIndex, uint64_t argument);
     IOMemoryMap *mapping = nullptr;
     IOBufferMemoryDescriptor *descriptorMemory = nullptr;
     IOBufferMemoryDescriptor *transferMemory = nullptr;
@@ -379,6 +399,68 @@ private:
 OSDefineMetaClassAndStructors(NativeSdhciBlock, IOBlockStorageDevice)
 
 namespace {
+
+// Geometry of the persistent Data store.  RamBlock asks for a window of
+// 4096-byte blocks at the end of the userdata partition; the driver is the
+// only party that knows the GPT and the SHNGROOT image extent.  The window
+// stays below sheng-log-reserve (default 1024 MiB) and above the flashed root
+// image plus a 4 MiB guard, exactly as the UFS boards do.
+struct BbkStoreGeometry {
+    bool valid;
+    uint64_t userdataFirst;   // 512-byte sectors
+    uint64_t userdataLast;    // 512-byte sectors, inclusive
+    uint64_t imageBytes;      // SHNGROOT image_bytes
+    uint64_t gptEntriesLba;
+    uint32_t gptEntryCount;
+    uint32_t gptEntrySize;
+    uint32_t gptHeaderCrc;
+    uint32_t gptEntriesCrc;
+};
+BbkStoreGeometry gBbkStoreGeometry = {};
+NativeSdhciBlock *gBbkStoreHost = nullptr;
+uint64_t gBbkStoreFirstBlock4k = 0;
+uint64_t gBbkStoreBlocks4k = 0;
+
+uint32_t bbkStoreCrc32(const uint8_t *data, size_t bytes)
+{
+    uint32_t crc = 0xffffffffU;
+    for (size_t i = 0; i < bytes; ++i) {
+        crc ^= data[i];
+        for (unsigned bit = 0; bit < 8; ++bit) {
+            crc = (crc >> 1) ^ (0xedb88320U & (0U - (crc & 1)));
+        }
+    }
+    return ~crc;
+}
+
+unsigned bbkStoreMode()
+{
+    static int cached = -1;
+    if (cached < 0) {
+        uint32_t value = 0;
+        if (!PE_parse_boot_argn("sheng-data-persist", &value, sizeof(value))) {
+            if (!PE_parse_boot_argn("bbk-data-persist", &value, sizeof(value))) {
+                value = 0;
+            }
+        }
+        if (value > 2) {
+            value = 0;
+        }
+        cached = static_cast<int>(value);
+    }
+    return static_cast<unsigned>(cached);
+}
+
+uint64_t bbkStoreReserveBytes()
+{
+    uint32_t mib = 1024;
+    if (!PE_parse_boot_argn("sheng-log-reserve", &mib, sizeof(mib)) || mib > 16384) {
+        mib = 1024;
+    }
+    return static_cast<uint64_t>(mib) << 20;
+}
+
+} // namespace
 
 // Flatten the NUL-separated compatible list for the boot log.
 void formatCompatible(OSData *compatible, char *buffer, size_t size)
@@ -806,6 +888,75 @@ bool NativeSdhciBlock::readBlocks(uint64_t lba, uint32_t blocks)
     return true;
 }
 
+// One no-data command with an R1b response (CMD6 SWITCH and the cache flush
+// use this shape).  The controller is polled like every other command here.
+bool NativeSdhciBlock::commandNoData(uint32_t commandIndex, uint64_t argument)
+{
+    if (!ownsDevice || !registers) return false;
+    IOLock *lock = controllerLock();
+    if (!lock) return false;
+    IOLockLock(lock);
+    bool ok = false;
+    if (waitCommandIdle(2000)) {
+        write32(kNormalIntSignal, 0);
+        write32(kNormalIntEnable, 0xFFFFFFFFU);
+        write32(kNormalIntStatus, 0xFFFFFFFFU);
+        write32(kArgument, static_cast<uint32_t>(argument));
+        // R1b: 48-bit response with CRC/index and the busy signal after it.
+        write32(kTransferMode, ((commandIndex & 0x3FU) << 24) | 0x001B0000U);
+        uint32_t status = 0;
+        for (uint32_t spin = 0; spin < 400000; ++spin) {
+            status = read32(kNormalIntStatus);
+            if (status & (kIntError | kIntCommandComplete)) break;
+            IODelay(10);
+        }
+        const uint32_t response = read32(kResponse);
+        write32(kNormalIntStatus, 0xFFFFFFFFU);
+        write32(kNormalIntEnable, 0);
+        // The card may hold DAT0 busy (cache flush); wait for the line to clear.
+        ok = (status & kIntCommandComplete) && !(status & kIntError) &&
+             !(response & 0xFFF9A000U) && waitCommandIdle(4000);
+        if (!ok) {
+            IOLog("NativeSdhciBlock: cmd%u no-data failed status=0x%08x err=0x%04x resp=0x%08x ps=0x%08x\n",
+                  commandIndex, status, static_cast<unsigned>(read16(kErrorIntStatus)),
+                  response, read32(kPresentState));
+        }
+    }
+    IOLockUnlock(lock);
+    return ok;
+}
+
+// Raw store access for the RamBlock overlay.  Absolute 512-byte sectors; the
+// caller owns the gate through these wrappers so the shared transfer buffer is
+// never reused mid-command.
+bool NativeSdhciBlock::storeRead(uint64_t lba, uint32_t blocks, void *destination)
+{
+    if (!online || !blocks || blocks > kMaxReadBlocks || !destination) return false;
+    IOLockLock(gate);
+    const bool ok = readBlocks(lba, blocks);
+    if (ok) memcpy(destination, sectorData(), static_cast<size_t>(blocks) * kBlockBytes);
+    IOLockUnlock(gate);
+    return ok;
+}
+
+bool NativeSdhciBlock::storeWrite(uint64_t lba, uint32_t blocks, const void *source)
+{
+    if (!online || !blocks || blocks > kMaxReadBlocks || !source) return false;
+    IOLockLock(gate);
+    memcpy(sectorData(), source, static_cast<size_t>(blocks) * kBlockBytes);
+    const bool ok = writeBlocks(lba, blocks);
+    IOLockUnlock(gate);
+    return ok;
+}
+
+bool NativeSdhciBlock::storeFlush()
+{
+    if (!online) return false;
+    if (native_sdhci_ext_csd_cache == 0) return true;
+    // MMC SWITCH: access=3 (write byte), index 247 FLUSH_CACHE, value 1.
+    return commandNoData(6, (3ULL << 24) | (247ULL << 16) | (1ULL << 8));
+}
+
 bool NativeSdhciBlock::verifyMultiBlock()
 {
     if (!readBlocks(1, batchBlocks)) return false;
@@ -834,6 +985,9 @@ bool NativeSdhciBlock::readExtCsd()
     uint32_t sectors = 0;
     memcpy(&sectors, data + 212, sizeof(sectors));
     native_sdhci_ext_csd_sectors = sectors;
+    // EXT_CSD[33] CACHE_CTRL (0 off, 1 on): the store flush is only needed
+    // when the card write cache is enabled.
+    native_sdhci_ext_csd_cache = data[33];
     if (sectors != 0 && sectors != 0xFFFFFFFFU) {
         native_sdhci_ext_csd_ok = 1;
     }
@@ -858,14 +1012,23 @@ bool NativeSdhciBlock::readGptHeader()
     uint64_t entryLba = 0;
     uint32_t entryCount = 0;
     uint32_t entrySize = 0;
+    uint32_t headerCrc = 0;
+    uint32_t entriesCrc = 0;
     memcpy(&alternateLba, sectorData() + 32, sizeof(alternateLba));
     memcpy(&firstUsable, sectorData() + 40, sizeof(firstUsable));
     memcpy(&lastUsable, sectorData() + 48, sizeof(lastUsable));
     memcpy(&entryLba, sectorData() + 72, sizeof(entryLba));
     memcpy(&entryCount, sectorData() + 80, sizeof(entryCount));
     memcpy(&entrySize, sectorData() + 84, sizeof(entrySize));
-    IOLog("NativeSdhciBlock: GPT first=0x%llx last=0x%llx alt=0x%llx entries@0x%llx count=%u size=%u\n",
-          firstUsable, lastUsable, alternateLba, entryLba, entryCount, entrySize);
+    memcpy(&headerCrc, sectorData() + 16, sizeof(headerCrc));
+    memcpy(&entriesCrc, sectorData() + 88, sizeof(entriesCrc));
+    gBbkStoreGeometry.gptEntriesLba = entryLba;
+    gBbkStoreGeometry.gptEntryCount = entryCount;
+    gBbkStoreGeometry.gptEntrySize = entrySize;
+    gBbkStoreGeometry.gptHeaderCrc = headerCrc;
+    gBbkStoreGeometry.gptEntriesCrc = entriesCrc;
+    IOLog("NativeSdhciBlock: GPT first=0x%llx last=0x%llx alt=0x%llx entries@0x%llx count=%u size=%u hcrc=0x%08x ecrc=0x%08x\n",
+          firstUsable, lastUsable, alternateLba, entryLba, entryCount, entrySize, headerCrc, entriesCrc);
     return true;
 }
 
@@ -975,6 +1138,12 @@ bool NativeSdhciBlock::readRootLayout()
     memcpy(&imageBytes, manifestBlock + 16, sizeof(imageBytes));
     IOLog("NativeSdhciBlock: root layout SHNGROOT v%u entries=%u image_bytes=%llu\n",
           version, count, imageBytes);
+    if (version == 1 && count && count <= kMaxEntries && strcmp(windowName, "OS") == 0) {
+        gBbkStoreGeometry.valid = true;
+        gBbkStoreGeometry.userdataFirst = userdataFirstLba;
+        gBbkStoreGeometry.userdataLast = native_sdhci_userdata_last;
+        gBbkStoreGeometry.imageBytes = imageBytes;
+    }
     if (version != 1 || count == 0 || count > kMaxEntries) {
         IOLog("NativeSdhciBlock: unusable SHNGROOT header\n");
         return false;
@@ -1168,6 +1337,13 @@ bool NativeSdhciBlock::start(IOService *provider)
     online = true;
     native_sdhci_ready = 1;
     native_sdhci_sectors = capacity;
+    // The persistent store is anchored on the instance that publishes the OS
+    // window; it is the one whose start() has already read the SHNGROOT layout
+    // and the GPT.  Both instances share the controller lock, so using this
+    // one for absolute store I/O cannot race the SystemOS instance.
+    if (strcmp(windowName, "OS") == 0) {
+        gBbkStoreHost = this;
+    }
     if (windowPublished) {
         IOLog("NativeSdhciBlock: block device online, 0x%llx blocks of %u bytes (%s window)\n",
               capacity, kBlockBytes, windowName);
@@ -1438,4 +1614,167 @@ extern "C" int native_verified_block_volume_device(const char *uuid, dev_t *devi
     *device = candidate;
     strlcpy(path, candidatePath, size);
     return 1;
+}
+
+// ---- Persistent Data store (native_ufs_store interface) --------------------
+//
+// RamBlock's PersistOverlay stores the Data pages a boot changes in a window at
+// the end of the userdata partition and applies them on top of the immutable
+// seed on the next boot.  The core declares these six symbols weak; a board
+// provides them from its storage driver.  This is the same interface and the
+// same geometry rules as UniXNU's ShengUfs, with 512-byte eMMC sectors mapped
+// to the 4096-byte blocks the overlay uses.
+
+extern "C" unsigned native_ufs_store_mode(void)
+{
+    const unsigned mode = bbkStoreMode();
+    native_sdhci_store_mode = mode;
+    return mode;
+}
+
+extern "C" int native_ufs_store_open(uint64_t blocks, uint64_t *firstLba, const char **why)
+{
+    const char *reason = "";
+    int ok = 0;
+    const unsigned mode = bbkStoreMode();
+    native_sdhci_store_mode = mode;
+    if (!mode) {
+        reason = "off";
+    } else if (!gBbkStoreGeometry.valid || !gBbkStoreHost || !gBbkStoreHost->storeOnline()) {
+        reason = "no root layout";
+    } else if (gBbkStoreBlocks4k) {
+        reason = "already open";
+    } else {
+        const uint64_t firstByte = gBbkStoreGeometry.userdataFirst * kBlockBytes;
+        const uint64_t endByte = (gBbkStoreGeometry.userdataLast + 1) * kBlockBytes;
+        const uint64_t partition = endByte > firstByte ? endByte - firstByte : 0;
+        const uint64_t reserve = bbkStoreReserveBytes();
+        const uint64_t image = (gBbkStoreGeometry.imageBytes + 4095ULL) & ~4095ULL;
+        if (!blocks || !partition || blocks > partition / 4096ULL) {
+            reason = "size";
+        } else {
+            const uint64_t need = blocks * 4096ULL;
+            if (reserve >= partition || need > partition - reserve) {
+                reason = "size";
+            } else {
+                const uint64_t start = endByte - reserve - need;
+                if (start < firstByte + image + (4ULL << 20)) {
+                    reason = "overlaps the root image";
+                } else if ((start & 4095ULL) != 0) {
+                    reason = "alignment";
+                } else {
+                    gBbkStoreFirstBlock4k = start / 4096ULL;
+                    gBbkStoreBlocks4k = blocks;
+                    if (firstLba) {
+                        *firstLba = gBbkStoreFirstBlock4k;
+                    }
+                    ++native_sdhci_store_opens;
+                    native_sdhci_store_first_lba = gBbkStoreFirstBlock4k;
+                    native_sdhci_store_blocks = blocks;
+                    IOLog("bbk data: persist mode=%u window lba=0x%llx blocks=%llu (%llu MiB) reserve=%llu MiB image=%llu MiB\n",
+                          mode, static_cast<unsigned long long>(gBbkStoreFirstBlock4k),
+                          static_cast<unsigned long long>(blocks),
+                          static_cast<unsigned long long>((blocks * 4096ULL) >> 20),
+                          static_cast<unsigned long long>(reserve >> 20),
+                          static_cast<unsigned long long>(image >> 20));
+                    ok = 1;
+                }
+            }
+        }
+    }
+    if (!ok) {
+        IOLog("bbk data: persist window refused: %s (mode=%u blocks=%llu)\n", reason, mode,
+              static_cast<unsigned long long>(blocks));
+    }
+    if (why) {
+        *why = reason;
+    }
+    return ok;
+}
+
+static int bbkStoreTransfer(uint64_t relative, uint32_t blocks, void *destination,
+                            const void *source, bool write)
+{
+    if (!gBbkStoreBlocks4k || !gBbkStoreHost || !blocks || relative >= gBbkStoreBlocks4k ||
+        blocks > gBbkStoreBlocks4k - relative) {
+        return 0;
+    }
+    const uint32_t chunkMax = kMaxReadBlocks / 8;   // 4 KiB blocks per command
+    while (blocks) {
+        const uint32_t chunk = blocks > chunkMax ? chunkMax : blocks;
+        const uint64_t lba = (gBbkStoreFirstBlock4k + relative) * 8ULL;
+        const bool ok = write
+            ? gBbkStoreHost->storeWrite(lba, chunk * 8, source)
+            : gBbkStoreHost->storeRead(lba, chunk * 8, destination);
+        if (!ok) {
+            ++native_sdhci_store_errors;
+            IOLog("bbk data: persist %s failed rel=0x%llx blocks=%u\n",
+                  write ? "write" : "read", static_cast<unsigned long long>(relative), chunk);
+            return 0;
+        }
+        if (write) {
+            ++native_sdhci_store_writes;
+            source = static_cast<const uint8_t *>(source) + static_cast<size_t>(chunk) * 4096U;
+        } else {
+            ++native_sdhci_store_reads;
+            destination = static_cast<uint8_t *>(destination) + static_cast<size_t>(chunk) * 4096U;
+        }
+        relative += chunk;
+        blocks -= chunk;
+    }
+    return 1;
+}
+
+extern "C" int native_ufs_store_read(uint64_t relative, uint32_t blocks, void *destination)
+{
+    if (!destination || bbkStoreMode() == 0) {
+        return 0;
+    }
+    return bbkStoreTransfer(relative, blocks, destination, nullptr, false);
+}
+
+extern "C" int native_ufs_store_write(uint64_t relative, uint32_t blocks, const void *source)
+{
+    if (!source || bbkStoreMode() != 2) {
+        return 0;
+    }
+    return bbkStoreTransfer(relative, blocks, nullptr, source, true);
+}
+
+extern "C" int native_ufs_store_sync(void)
+{
+    if (bbkStoreMode() != 2 || !gBbkStoreBlocks4k || !gBbkStoreHost) {
+        return 0;
+    }
+    if (!gBbkStoreHost->storeFlush()) {
+        ++native_sdhci_store_errors;
+        return 0;
+    }
+    return 1;
+}
+
+// 0 valid, 1 no geometry, 2 read failure, 3 no GPT signature, 4 bad header CRC.
+extern "C" unsigned native_ufs_store_gpt_check(void)
+{
+    if (!gBbkStoreGeometry.valid || !gBbkStoreHost) {
+        return 1;
+    }
+    uint8_t header[kBlockBytes] = {};
+    if (!gBbkStoreHost->storeRead(1, 1, header)) {
+        return 2;
+    }
+    if (memcmp(header, "EFI PART", 8) != 0) {
+        return 3;
+    }
+    uint32_t headerSize = 0;
+    uint32_t headerCrc = 0;
+    memcpy(&headerSize, header + 12, sizeof(headerSize));
+    memcpy(&headerCrc, header + 16, sizeof(headerCrc));
+    if (headerSize < 92 || headerSize > kBlockBytes) {
+        return 4;
+    }
+    uint8_t copy[kBlockBytes];
+    memcpy(copy, header, sizeof(copy));
+    memset(copy + 16, 0, 4);
+    return bbkStoreCrc32(copy, headerSize) == headerCrc ? 0 : 4;
 }
