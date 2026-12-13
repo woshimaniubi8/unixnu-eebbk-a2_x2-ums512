@@ -1,11 +1,9 @@
 --- a/iokit/Kernel/IOMemoryDescriptor.cpp
 +++ b/iokit/Kernel/IOMemoryDescriptor.cpp
-@@ -3250,3 +3250,7 @@
- 			if (!_wireCount) {
--				panic("IOGMD: not wired for the IODMACommand");
-+				IOReturn prep = const_cast<IOGeneralMemoryDescriptor *>(this)->prepare(getDirection());
-+				if (prep != kIOReturnSuccess) {
-+					IOLog("IOGMD: prepare failed 0x%x\n", prep);
-+					return prep;
-+				}
- 			}
+@@ -3249,2 +3249,6 @@
+ 	else {
++		if (!_wireCount) {
++			IOLog("IOGMD: not wired for the IODMACommand; returning not-attached\n");
++			return kIOReturnNotAttached;
++		}
+ 		do {
