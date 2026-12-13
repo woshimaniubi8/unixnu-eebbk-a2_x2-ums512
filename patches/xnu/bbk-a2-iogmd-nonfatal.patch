@@ -1,0 +1,8 @@
+--- a/iokit/Kernel/IOMemoryDescriptor.cpp
++++ b/iokit/Kernel/IOMemoryDescriptor.cpp
+@@ -3250,3 +3250,4 @@
+ 			if (!_wireCount) {
+-				panic("IOGMD: not wired for the IODMACommand");
++				IOLog("IOGMD: not wired for the IODMACommand; returning not-wired\n");
++				return kIOReturnNotWired;
+ 			}
