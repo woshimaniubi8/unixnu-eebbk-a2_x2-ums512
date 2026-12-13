@@ -1,0 +1,42 @@
+diff --git a/iokit/Kernel/IOMemoryDescriptor.cpp b/iokit/Kernel/IOMemoryDescriptor.cpp
+index 7cf41e4..9fcc282 100644
+--- a/iokit/Kernel/IOMemoryDescriptor.cpp
++++ b/iokit/Kernel/IOMemoryDescriptor.cpp
+@@ -2561,6 +2561,10 @@ IOMemoryDescriptor::readBytes
+ 		return 0;
+ 	}
+ 
++	if (prepare() != kIOReturnSuccess) {
++		return 0;
++	}
++
+ 	if (kIOMemoryThreadSafe & _flags) {
+ 		LOCK;
+ 	}
+@@ -2594,6 +2598,7 @@ IOMemoryDescriptor::readBytes
+ 	if (kIOMemoryThreadSafe & _flags) {
+ 		UNLOCK;
+ 	}
++	complete();
+ 
+ 	assert(!remaining);
+ 
+@@ -2630,6 +2635,10 @@ IOMemoryDescriptor::writeBytes
+ 		return 0;
+ 	}
+ 
++	if (prepare() != kIOReturnSuccess) {
++		return 0;
++	}
++
+ 	if (kIOMemoryThreadSafe & _flags) {
+ 		LOCK;
+ 	}
+@@ -2666,6 +2675,7 @@ IOMemoryDescriptor::writeBytes
+ 	if (kIOMemoryThreadSafe & _flags) {
+ 		UNLOCK;
+ 	}
++	complete();
+ 
+ 	assert(!remaining);
+ 

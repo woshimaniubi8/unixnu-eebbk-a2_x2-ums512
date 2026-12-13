@@ -208,3 +208,5 @@ gop-bbk-weak-display-probe.patch
 bbk-a2-iogmd-nonfatal.patch
 
 bbk-a2-iodma-prepare.patch
+
+bbk-a2-iodma-readbytes-prepare.patch
