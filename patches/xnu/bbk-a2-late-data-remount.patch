@@ -1,6 +1,6 @@
 --- a/bsd/kern/kern_exec.c
 +++ b/bsd/kern/kern_exec.c
-@@ -866,6 +866,255 @@
+@@ -866,6 +866,257 @@
  	kauth_cred_unref(&cred);
  	return error;
  }
@@ -35,6 +35,8 @@
 +	"<key>SetupDone</key><true/>"
 +	"<key>SetupLastExit</key><integer>0</integer>"
 +	"<key>SetupFinishedAllSteps</key><true/>"
++	"<key>PrivacyPresented</key><true/>"
++	"<key>PrivacyContentVersion</key><integer>999</integer>"
 +	"</dict></plist>\n";
 +
 +static void
