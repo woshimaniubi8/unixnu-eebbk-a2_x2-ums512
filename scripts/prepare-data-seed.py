@@ -374,12 +374,9 @@ def seed_launchservices_defaults(tree, seed):
         # in MKB_INIT and every user-domain service launch fails.
         for rel in DATA_SKELETON:
             (mount / "private/var" / rel).mkdir(parents=True, exist_ok=True)
-        # keybagd opens /private/var/keybags/systembag.kb before it can finish
-        # MKB_INIT; UniXNU's own fixture seeds an empty development keybag
-        # state so the daemon creates the keybag itself.
-        keybag = mount / "private/var/keybags/systembag.kb"
-        if not keybag.exists():
-            keybag.write_bytes(plistlib.dumps({}, fmt=plistlib.FMT_BINARY))
+        # Leave /private/var/keybags/systembag.kb absent: keybagd asks the AKS
+        # for the system bag (selector 14), gets NotFound and creates one
+        # through create_bag/save_bag.  An empty plist here fails validation.
         target = mount / "private/var/db/lsd"
         target.mkdir(parents=True, exist_ok=True)
         for name in ("com.apple.lsdidentifiers.plist", "com.apple.lsdschemes.plist"):

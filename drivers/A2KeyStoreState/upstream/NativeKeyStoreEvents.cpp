@@ -31,7 +31,13 @@ namespace {
 constexpr uint32_t kSelLockState = 7, kSelGetSystem = 14, kSelDeviceState = 17, kSelExtendedDeviceState = 35;
 constexpr uint32_t kSelWrapKey = 10, kSelUnwrapKey = 11, kSelBagUuid = 23, kSelGeneration = 40, kSelCacheFlow = 160;
 constexpr uint32_t kSelConfiguration = 31;
+constexpr uint32_t kSelCreateBag = 2, kSelSaveBag = 3, kSelLoadBag = 6, kSelInternalState = 16;
 constexpr size_t kTagBytes = 8, kMaxKeyBytes = 256;
+constexpr size_t kBagBytes = 65536;
+uint8_t gBag[kBagBytes];
+size_t gBagLen;
+uint8_t gBagUuid[16];
+constexpr IOReturn kAksNotFound = (IOReturn)0xe00002f0;   // keybagd loads systembag.kb on this result
 constexpr uint64_t kUnlockedSinceBoot = 4;
 constexpr uint32_t kStateFlags = 4;
 constexpr uint64_t kSystemHandle = 0;
@@ -136,6 +142,22 @@ void wrapStream(const uint8_t key[32], const uint8_t tag[kTagBytes], const uint8
         hash.final(digest);
         for (size_t i = 0; i < 32 && at + i < n; ++i) out[at + i] = in[at + i] ^ digest[i];
     }
+}
+IOReturn readInput(IOExternalMethodArguments *args, uint8_t *dst, size_t cap, size_t *n) {
+    size_t len = 0;
+    if (args->structureInputDescriptor) {
+        len = args->structureInputDescriptor->getLength();
+        if (len > cap) return kIOReturnNoSpace;
+        if (len && args->structureInputDescriptor->readBytes(0, dst, len) != len) return kIOReturnError;
+    } else if (args->structureInput && args->structureInputSize) {
+        len = args->structureInputSize;
+        if (len > cap) return kIOReturnNoSpace;
+        memcpy(dst, args->structureInput, len);
+    } else {
+        return kIOReturnBadArgument;
+    }
+    *n = len;
+    return kIOReturnSuccess;
 }
 IOReturn writeOutput(IOExternalMethodArguments *args, const uint8_t *data, size_t n) {
     if (args->structureOutputDescriptor) {
@@ -266,8 +288,29 @@ public:
             break;
         case kSelGetSystem:
             if (args->scalarOutputCount < 1 || !args->scalarOutput) { rc = kIOReturnBadArgument; break; }
+            if (!gBagLen) { rc = kAksNotFound; break; }
             args->scalarOutput[0] = kSystemHandle;
             args->scalarOutputCount = 1;
+            rc = kIOReturnSuccess;
+            break;
+        case kSelCreateBag:
+            gBagLen = 0;
+            memset(gBagUuid, 0, sizeof gBagUuid);
+            if (args->scalarOutput && args->scalarOutputCount >= 1) args->scalarOutput[0] = kSystemHandle;
+            args->scalarOutputCount = 1;
+            rc = kIOReturnSuccess;
+            break;
+        case kSelSaveBag: {
+            size_t n = 0;
+            rc = readInput(args, gBag, sizeof gBag, &n);
+            if (rc == kIOReturnSuccess) gBagLen = n;
+            break;
+        }
+        case kSelLoadBag:
+            rc = gBagLen ? writeOutput(args, gBag, gBagLen) : kAksNotFound;
+            break;
+        case kSelInternalState:
+            args->scalarOutputCount = 0;
             rc = kIOReturnSuccess;
             break;
         case kSelLockState:
