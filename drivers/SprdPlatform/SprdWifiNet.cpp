@@ -184,9 +184,19 @@ void fill_channel(channel &c, uint32_t mhz) {
   c.version = 1;
   if (mhz >= 4900) { c.channel = (mhz - 5000) / 5; c.flags = 0x2 | 0x10; } else { c.channel = mhz == 2484 ? 14 : (mhz - 2407) / 5; c.flags = 0x2 | 0x8; }
 }
+static bool has_rsn(const uint8_t *ie, unsigned len) {
+  for (unsigned i = 0; i + 2 <= len;) {
+    unsigned id = ie[i], l = ie[i + 1];
+    if (i + 2 + l > len) break;
+    if (id == 48) return true;
+    if (id == 221 && l >= 4 && ie[i + 2] == 0x00 && ie[i + 3] == 0x50 && ie[i + 4] == 0xf2 && ie[i + 5] == 1) return true;
+    i += 2 + l;
+  }
+  return false;
+}
 void fill_result(scan_result &r, const nw_bss_info &b) {
   memset(&r, 0, sizeof r); r.version = 1; fill_channel(r.ch, b.freq_mhz); r.noise_known = 0; r.rssi = b.signal_dbm;
-  r.beacon_interval = b.beacon_int; r.capability = b.caps; memcpy(r.bssid, b.bssid, 6); r.ssid_length = b.ssid_len; memcpy(r.ssid, b.ssid, 32);
+  r.beacon_interval = b.beacon_int; r.capability = b.caps; if (!has_rsn(b.ie, b.ie_len)) r.capability &= ~0x0010; memcpy(r.bssid, b.bssid, 6); r.ssid_length = b.ssid_len; memcpy(r.ssid, b.ssid, 32);
   r.age_ms = b.age_ms; r.elements_length = b.ie_len > sizeof r.elements ? sizeof r.elements : b.ie_len; memcpy(r.elements, b.ie, r.elements_length);
   r.rate_count = 0;
 }
@@ -236,8 +246,8 @@ int apple80211(bool set, apple80211req &rq) {
   if (set) {
     switch (type) {
     case kPower: { uint32_t in[6]; if (copy_in(rq, in, sizeof in)) return EFAULT; gUserJoin = true; bool requested = in[2] != 0; int result = nw_wifi_power(requested); if (result) return result; log(6, "wifi-net: power queued %u", in[2]); return 0; }
-    case kScanReq: case kScanReqMultiple: {
-      uint8_t buf[0x80]; if (copy_in(rq, buf, sizeof buf)) return EFAULT;
+    case kScanReq: case kScanReqMultiple: case 383: {
+      uint8_t buf[0x80]; if (copy_in(rq, buf, sizeof buf)) return EFAULT; log(6, "wifi-net: scan req type=%u len=%u", type, rq.req_len);
       uint32_t ssidLength; memcpy(&ssidLength, buf + 16, 4); const uint8_t *ssid = buf + 20;
       if(ssidLength>32)return EINVAL;
       int result = nw_wifi_scan(ssidLength ? ssid : nullptr, ssidLength); if (result) return result; gScanning = 1; gScanCursor = 0; gResultsShown = 0; return 0; }

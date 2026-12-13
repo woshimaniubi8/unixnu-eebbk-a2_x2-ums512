@@ -1,6 +1,6 @@
 --- a/bsd/kern/kern_exec.c
 +++ b/bsd/kern/kern_exec.c
-@@ -866,6 +866,248 @@
+@@ -866,6 +866,251 @@
  	kauth_cred_unref(&cred);
  	return error;
  }
@@ -35,6 +35,8 @@
 +	"<key>SetupDone</key><true/>"
 +	"<key>SetupLastExit</key><integer>0</integer>"
 +	"<key>SetupFinishedAllSteps</key><true/>"
++	"<key>PrivacyPresented</key><true/>"
++	"<key>PrivacyContentVersion</key><integer>999</integer>"
 +	"</dict></plist>\n";
 +
 +static void
@@ -43,6 +45,7 @@
 +	static const char *const paths[] = {
 +		"/private/var/mobile/Library/Preferences/com.apple.purplebuddy.plist",
 +		"/private/var/root/Library/Preferences/com.apple.purplebuddy.plist",
++		"/private/var/mobile/Library/Preferences/com.apple.purplebuddy.notbackedup.plist",
 +	};
 +	vnode_t vp;
 +	int i, error, resid;
