@@ -30,6 +30,7 @@ extern "C" size_t native_aks_device_id(uint8_t *out, size_t capacity);
 namespace {
 constexpr uint32_t kSelLockState = 7, kSelGetSystem = 14, kSelDeviceState = 17, kSelExtendedDeviceState = 35;
 constexpr uint32_t kSelWrapKey = 10, kSelUnwrapKey = 11, kSelBagUuid = 23, kSelGeneration = 40, kSelCacheFlow = 160;
+constexpr uint32_t kSelConfiguration = 31;
 constexpr size_t kTagBytes = 8, kMaxKeyBytes = 256;
 constexpr uint64_t kUnlockedSinceBoot = 4;
 constexpr uint32_t kStateFlags = 4;
@@ -148,6 +149,28 @@ IOReturn writeOutput(IOExternalMethodArguments *args, const uint8_t *data, size_
     args->structureOutputSize = (uint32_t)n;
     return kIOReturnSuccess;
 }
+size_t configPut(uint8_t *buf, size_t len, const char *key, uint8_t value) {
+    size_t n = strlen(key);
+    buf[len++] = 0x30;
+    buf[len++] = (uint8_t)(n + 5);
+    buf[len++] = 0x0c;
+    buf[len++] = (uint8_t)n;
+    memcpy(buf + len, key, n);
+    len += n;
+    buf[len++] = 0x02;
+    buf[len++] = 0x01;
+    buf[len++] = value;
+    return len;
+}
+size_t configuration(uint8_t *buf, size_t cap) {
+    size_t len = 2;
+    len = configPut(buf, len, "bd", 0);
+    len = configPut(buf, len, "gp", 0);
+    len = configPut(buf, len, "mua", 10);
+    buf[0] = 0x31;
+    buf[1] = (uint8_t)(len - 2);
+    return len < cap ? len : 0;
+}
 IOReturn wrapKey(IOExternalMethodArguments *args) {
     size_t n = args->structureInputSize;
     if (args->scalarInputCount != 2 || !args->scalarOutput || args->scalarOutputCount != 1 || !args->structureInput ||
@@ -252,6 +275,13 @@ public:
                      ? kIOReturnSuccess : kIOReturnBadArgument;
             if (rc == kIOReturnSuccess) args->scalarOutput[0] = kUnlockedSinceBoot;
             break;
+        case kSelConfiguration: {
+            uint8_t der[64];
+            size_t n = configuration(der, sizeof der);
+            if (!n) { rc = kIOReturnNoSpace; break; }
+            rc = writeOutput(args, der, n);
+            break;
+        }
         case kSelDeviceState:
         case kSelExtendedDeviceState: {
             if (args->scalarInputCount > 1 || args->scalarOutputCount != 0) { rc = kIOReturnBadArgument; break; }
