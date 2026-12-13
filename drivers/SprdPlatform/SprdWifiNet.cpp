@@ -126,7 +126,7 @@ void post_link(bool up) {
 
 // ---- what the module tells us ----
 void on_scan_done() { __atomic_store_n(&gScanning, 0u, __ATOMIC_RELEASE); gScanCursor = 0; post_event(kEvScanDone, nullptr, 0); }
-void on_connect_done(int result) {
+void on_connect_done(int result) { log(6, "wifi-net: assoc done result=%d", result);
   gAssocResult=result==NW_RES_OK?kAssocOk:result==NW_RES_TIMEOUT?kAssocTimeout:
                result==NW_RES_BAD_KEY?kAssocBadKey:kAssocFailed;
   post_link(result==NW_RES_OK);post_event(kEvAssocDone,nullptr,0);
@@ -196,7 +196,7 @@ static bool has_rsn(const uint8_t *ie, unsigned len) {
 }
 void fill_result(scan_result &r, const nw_bss_info &b) {
   memset(&r, 0, sizeof r); r.version = 1; fill_channel(r.ch, b.freq_mhz); r.noise_known = 0; r.rssi = b.signal_dbm;
-  r.beacon_interval = b.beacon_int; r.capability = b.caps; if (!has_rsn(b.ie, b.ie_len)) r.capability &= ~0x0010; memcpy(r.bssid, b.bssid, 6); r.ssid_length = b.ssid_len; memcpy(r.ssid, b.ssid, 32);
+  r.beacon_interval = b.beacon_int; r.capability = b.caps & ~0x0010u; r.elements_length = 0; memcpy(r.bssid, b.bssid, 6); r.ssid_length = b.ssid_len; memcpy(r.ssid, b.ssid, 32);
   r.age_ms = b.age_ms; r.elements_length = b.ie_len > sizeof r.elements ? sizeof r.elements : b.ie_len; memcpy(r.elements, b.ie, r.elements_length);
   r.rate_count = 0;
 }
@@ -257,7 +257,7 @@ int apple80211(bool set, apple80211req &rq) {
       assoc_request a={};if(copy_in(rq,&a,sizeof(a)))return EFAULT;
       struct Erase {assoc_request &a;~Erase(){volatile uint8_t *p=(volatile uint8_t *)&a;
         for(size_t i=0;i<sizeof(a);i++)p[i]=0;}} erase{a};
-      if(!a.ssid_length || a.ssid_length>32)return EINVAL;
+      log(6, "wifi-net: assoc ssid_len=%u auth=%u/%u key_len=%u", a.ssid_length, a.auth_lower, a.auth_upper, a.key_length); if(!a.ssid_length || a.ssid_length>32)return EINVAL;
       if(a.auth_lower>1 || (a.auth_upper && a.auth_upper!=8))return EOPNOTSUPP;
       if(a.key_length && (a.key_cipher!=6 || a.key_length!=32))return EOPNOTSUPP;
       uint8_t any=0;for(unsigned i=0;i<6;i++)any|=a.bssid[i];
