@@ -4,5 +4,5 @@
  			if (!_wireCount) {
 -				panic("IOGMD: not wired for the IODMACommand");
 +				IOLog("IOGMD: not wired for the IODMACommand; returning not-wired\n");
-+				return kIOReturnNotWired;
++				return kIOReturnNotAttached;
  			}
