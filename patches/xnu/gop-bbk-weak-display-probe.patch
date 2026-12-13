@@ -1,0 +1,7 @@
+--- a/bsd/kern/bsd_init.c
++++ b/bsd/kern/bsd_init.c
+@@ -82,2 +82,4 @@
++__attribute__((weak)) void native_legacy_display_probe(void) {}
++__attribute__((weak)) void native_legacy_display_late_probe(void) {}
+ #include <sys/param.h>
+ #include <sys/filedesc.h>
