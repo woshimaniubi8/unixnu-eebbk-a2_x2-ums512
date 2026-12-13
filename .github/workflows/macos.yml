@@ -318,6 +318,8 @@ jobs:
           python3 device/scripts/test-mali-probe-boot.py device/build/mali-user-probe/mali-user-probe
           python3 device/scripts/tests/test-mali-probe-trust.py
           python3 device/scripts/test-owner-data-scratch.py
+          python3 device/scripts/tests/test-a2-firstboot.py
+          CXX=clang++ python3 device/scripts/tests/test-a2-cadence.py
           python3 device/scripts/test-mali-metal-launchd.py
           python3 device/scripts/prepare-mali-probe-boot.py \
             --probe device/build/mali-user-probe/mali-user-probe \
@@ -612,6 +614,12 @@ jobs:
         run: |
           set -euxo pipefail
           mkdir -p "$GITHUB_WORKSPACE/device/build"
+          # Cache entries from older builds include generated APFS and DBR files.
+          # Both packers require exclusive creation. Keep only the cached inputs.
+          if [ -e build/owner-data-fixture ]; then
+            staging=$(mktemp -d "$RUNNER_TEMP/old-owner-data.XXXXXX")
+            mv build/owner-data-fixture "$staging/"
+          fi
           LOG="$GITHUB_WORKSPACE/device/build/seed-run.log"
           {
             date -u
@@ -619,24 +627,6 @@ jobs:
             python3 "$GITHUB_WORKSPACE/device/scripts/test-trust-bundle.py"
             python3 "$GITHUB_WORKSPACE/device/scripts/prepare-data-seed.py" --tree "$PWD"
           } 2>&1 | tee -a "$LOG"
-      # Replace only the launchd disable list inside the shipped Data seed: the
-      # regenerated seed (prepare-data-seed.py --force) changes the whole image
-      # and makes the SystemOS offline mount fail with error 80.
-      - name: Patch the Data seed launchd disable list
-        if: ${{ inputs.data_seed }}
-        working-directory: UniXNU
-        run: |
-          set -euxo pipefail
-          SEED=build/owner-data-fixture/owner-data-32.cdr
-          test -f "$SEED"
-          MOUNT=$(hdiutil attach -nobrowse -readwrite "$SEED" | tail -1 | awk '{print $NF}')
-          test -d "$MOUNT"
-          mkdir -p "$MOUNT/db/com.apple.xpc.launchd"
-          cp "$GITHUB_WORKSPACE/device/seed-overrides/disabled.plist" \
-             "$MOUNT/db/com.apple.xpc.launchd/disabled.plist"
-          sync
-          hdiutil detach "$MOUNT" -force
-          echo SEED_DISABLED_PATCHED
 
       - name: Grow the Data seed for the persistent store
         if: ${{ inputs.data_seed }}

@@ -286,6 +286,67 @@ static uint64_t elapsedMicroseconds(uint64_t start, uint64_t end) {
     return nanoseconds / 1000;
 }
 
+// The single display work loop owns the window. Keep the sample array in BSS
+// and insert one interval at a time, without allocating or sorting on the stack.
+// These are CPU copy completions, not measurements of physical panel vblank.
+struct A2CadenceWindow {
+    enum : unsigned { Frames = 120, LongGapUs = 250000 };
+    uint64_t sortedUs[Frames];
+    uint64_t start, busyTicks, gapUs, ticks, late;
+    uint32_t accepted, rejected, retired;
+    unsigned count, gaps;
+
+    void begin(uint64_t now) {
+        start = now;
+        busyTicks = gapUs = 0;
+        count = gaps = 0;
+        ticks = vsyncEvents[1];
+        late = vsyncEvents[3];
+        accepted = native_legacy_swap_accepted_count;
+        rejected = native_legacy_swap_rejected_count;
+        retired = native_legacy_retirement_calls;
+    }
+
+    // Nearest rank over the full window or its shorter-interval prefix.
+    uint64_t percentile(unsigned n, unsigned pct) const {
+        return n ? sortedUs[(pct * n + 99) / 100 - 1] : 0;
+    }
+
+    void record(uint64_t frame, uint64_t now, uint64_t intervalUs, uint64_t workTicks) {
+        // The first completion is an anchor, so frame 120 reports 119 intervals.
+        // Keeping that boundary gives each following window exactly 120 intervals.
+        if (frame == 1) {
+            begin(now);
+            return;
+        }
+        unsigned i = count++;
+        while (i && sortedUs[i - 1] > intervalUs) {
+            sortedUs[i] = sortedUs[i - 1];
+            --i;
+        }
+        sortedUs[i] = intervalUs;
+        busyTicks += workTicks;
+        // A pause can be idle time or a stall. Keep both the complete distribution
+        // and a separate short-interval view so long stalls are never hidden.
+        if (intervalUs >= LongGapUs) {
+            ++gaps;
+            gapUs += intervalUs;
+        }
+        if (frame % Frames) return;
+        const unsigned active = count - gaps;
+        printf("M151W frame=%llu n=%u wall_us=%llu busy_us=%llu p50_us=%llu p95_us=%llu p99_us=%llu max_us=%llu "
+               "gap_ge_250ms=%u gap_us=%llu active_n=%u active_p50_us=%llu active_p95_us=%llu active_p99_us=%llu "
+               "hz=%u ticks=%llu late=%llu accepted=%u rejected=%u retired=%u\n",
+            frame, count, elapsedMicroseconds(start, now), elapsedMicroseconds(0, busyTicks),
+            percentile(count, 50), percentile(count, 95), percentile(count, 99), sortedUs[count - 1],
+            gaps, gapUs, active, percentile(active, 50), percentile(active, 95), percentile(active, 99),
+            vsyncHz, vsyncEvents[1] - ticks, vsyncEvents[3] - late,
+            native_legacy_swap_accepted_count - accepted, native_legacy_swap_rejected_count - rejected,
+            native_legacy_retirement_calls - retired);
+        begin(now);
+    }
+};
+
 void native_legacy_cpu_present_timing(uint64_t mapStart, uint64_t mapEnd,
     uint64_t cacheEnd, uint64_t copyStart, uint64_t copyEnd,
     uint32_t sourceSpan, uint64_t mappingBytes) {
@@ -307,12 +368,15 @@ void native_legacy_cpu_present_timing(uint64_t mapStart, uint64_t mapEnd,
             d[0x100 / 4] = 0xdeadbeefu;
         }
     }
-    if (frame > 12 && frame % 120) return;
+    static A2CadenceWindow cadence;
+    const uint64_t intervalUs = frame == 1 ? 0 : elapsedMicroseconds(prior, copyEnd);
+    cadence.record(frame, copyEnd, intervalUs, copyEnd - mapStart);
+    if (frame > 12 && frame % A2CadenceWindow::Frames) return;
 
     printf("M151 display: cpu frame=%llu source=%u/%llu map_us=%llu cache_us=%llu copy_us=%llu total_us=%llu interval_us=%llu\n",
         frame, sourceSpan, mappingBytes, elapsedMicroseconds(mapStart, mapEnd),
         elapsedMicroseconds(mapEnd, cacheEnd), elapsedMicroseconds(copyStart, copyEnd),
-        elapsedMicroseconds(mapStart, copyEnd), prior ? elapsedMicroseconds(prior, copyEnd) : 0ULL);
+        elapsedMicroseconds(mapStart, copyEnd), intervalUs);
 }
 
 __attribute__((noinline)) void native_legacy_transfer_observed(IOReturn status,const void *request,uint64_t bytes) {

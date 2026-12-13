@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
 // Board lifecycle for the pinned UniXNU AppleKeyStoreState component.
-// The explicitly selected ephemeral RAM Data profile uses upstream software
+// The persistent iPadOS Data profile uses upstream software
 // wrapping keyed from actual board identity; it does not implement hardware data protection.
 #include <IOKit/IOKitKeys.h>
 #include <IOKit/IODeviceTreeSupport.h>
@@ -18,6 +18,7 @@ extern "C" int proc_selfpid(void);
 
 namespace {
 bool stateEnabled;
+uint32_t lockState;
 uint8_t deviceIdentity[6] = {};
 size_t deviceIdentityBytes;
 volatile SInt32 calls, opened, refused;
@@ -26,11 +27,12 @@ bool stateRequested()
 {
     unsigned optIn = 0;
     if (!PE_parse_boot_argn("bbk-aks-state", &optIn, sizeof(optIn)) || optIn != 1) return false;
-    // The software-wrapped AppleKeyStore is independent of where /private/var
-    // lives.  Requiring a RAM Data seed here made a persistent APFS Data
-    // volume impossible: with no RAM disk the state service stayed unpublished
-    // and the boot mount helper covered /private/var with a volatile tmpfs.
-    IOLog("bbk aks: optin=%u profile=persistent-software-wrap\n", optIn);
+    // This board has no hardware keybag. Select the documented iPadOS profile.
+    if (!PE_parse_boot_argn("aks-sls", &lockState, sizeof(lockState)) || lockState != 3) {
+        IOLog("bbk aks: expected aks-sls=3 for iPadOS without hardware keybag\n");
+        return false;
+    }
+    IOLog("bbk aks: optin=%u profile=persistent-software-wrap aks-sls=%u\n", optIn, lockState);
     return true;
 }
 
@@ -66,7 +68,7 @@ extern "C" size_t native_aks_device_id(uint8_t *out, size_t capacity)
     return deviceIdentityBytes;
 }
 extern "C" bool native_aks_state_enabled(void) { return stateEnabled; }
-extern "C" uint32_t native_aks_lock_state(void) { return 0; }
+extern "C" uint32_t native_aks_lock_state(void) { return lockState; }
 extern "C" void native_aks_call(uint32_t selector, int32_t result)
 {
     unsigned n = (unsigned)OSIncrementAtomic(&calls) + 1;

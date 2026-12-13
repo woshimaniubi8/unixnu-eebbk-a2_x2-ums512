@@ -1,8 +1,16 @@
 diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
-index bcdc36a..f229c59 100644
+index bcdc36a..5838cb4 100644
 --- a/bsd/kern/kern_exec.c
 +++ b/bsd/kern/kern_exec.c
-@@ -7096,10 +7096,14 @@ native_owner_cache_prepare(proc_t p, user_addr_t scratch, user_addr_t *envp)
+@@ -137,6 +137,7 @@
+ #include <kern/sched_prim.h> /* thread_wakeup() */
+ #include <kern/affinity.h>
+ #include <kern/assert.h>
++#include <kern/clock.h>
+ #include <kern/task.h>
+ #include <kern/thread.h>
+ #include <kern/coalition.h>
+@@ -7096,10 +7097,34 @@ native_owner_cache_prepare(proc_t p, user_addr_t scratch, user_addr_t *envp)
  	if (device_vnode) vnode_put(device_vnode);
  	root_authorized = (vfs_flags(root_mount) & MNT_RDONLY) && root_device != NODEV &&
  	    native_verified_block_root_authorized(root_device);
@@ -11,13 +19,35 @@ index bcdc36a..f229c59 100644
 +	    (vfs_flags(root_mount) & MNT_RDONLY) != 0, root_authorized);
  	if (!root_authorized) goto done;
  	native_owner_cache_stage = 1;
- 	if (!native_verified_block_volume_device(volume, &selected, device_path,
- 	    sizeof(device_path))) goto done;
+-	if (!native_verified_block_volume_device(volume, &selected, device_path,
+-	    sizeof(device_path))) goto done;
++	/* SystemOS can publish its IOMedia and BSD properties after the root
++	 * volume. Wait only on the first mount, never on later rechecks. */
++	{
++		uint64_t deadline = 0, retry_at;
++		unsigned retries = 0;
++		while (!native_verified_block_volume_device(volume, &selected, device_path,
++		    sizeof(device_path))) {
++			if (!retries) {
++				clock_interval_to_deadline(5000, NSEC_PER_MSEC, &deadline);
++				printf("bbk cache: waiting for SystemOS uuid=%s timeout_ms=5000\n", volume);
++			}
++			clock_interval_to_deadline(20, NSEC_PER_MSEC, &retry_at);
++			clock_delay_until(retry_at < deadline ? retry_at : deadline);
++			if (mach_absolute_time() >= deadline) {
++				printf("bbk cache: SystemOS timeout uuid=%s retries=%u\n", volume, retries);
++				error = ETIMEDOUT;
++				goto done;
++			}
++			++retries;
++		}
++		if (retries) printf("bbk cache: SystemOS ready retries=%u\n", retries);
++	}
 +	printf("bbk cache: volume device=%s dev=0x%x\n", device_path, (unsigned)selected);
  	strlcpy(native_owner_cache_device_path, device_path, sizeof(native_owner_cache_device_path));
  	native_owner_cache_selected_device = selected;
  	native_owner_cache_stage = 2;
-@@ -7116,6 +7120,7 @@ native_owner_cache_prepare(proc_t p, user_addr_t scratch, user_addr_t *envp)
+@@ -7116,6 +7141,7 @@ native_owner_cache_prepare(proc_t p, user_addr_t scratch, user_addr_t *envp)
  	native_owner_cache_stage = 3;
  	error = mount(p, &request, &result);
  	native_owner_cache_mount_status = error;
@@ -25,7 +55,7 @@ index bcdc36a..f229c59 100644
  	if (error) goto done;
  	native_owner_cache_stage = 4;
  	error = vnode_lookup(mountpoint, 0, &mounted_root, vfs_context_current());
-@@ -7134,6 +7139,36 @@ native_owner_cache_prepare(proc_t p, user_addr_t scratch, user_addr_t *envp)
+@@ -7134,6 +7160,36 @@ native_owner_cache_prepare(proc_t p, user_addr_t scratch, user_addr_t *envp)
  	native_owner_cache_native_union = native_union;
  	cache_authorized = readonly && actual == selected &&
  	    !strcmp(vfs_statfs(cache_mount)->f_fstypename, "apfs") && native_verified_block_root_authorized(actual);
@@ -62,7 +92,7 @@ index bcdc36a..f229c59 100644
  #if defined(XNU_OWNER_UNION_SYSTEMOS) && XNU_OWNER_UNION_SYSTEMOS
  	cache_authorized = cache_authorized && native_union;
  #endif
-@@ -7155,6 +7190,8 @@ done:
+@@ -7155,6 +7211,8 @@ done:
  	int root_recheck = root_authorized && native_verified_block_root_authorized(root_device);
  	native_owner_cache_root_recheck = root_recheck;
  	if (!root_recheck) error = EAUTH;
@@ -71,7 +101,7 @@ index bcdc36a..f229c59 100644
  #if defined(XNU_OWNER_BOOT_MANIFEST) && XNU_OWNER_BOOT_MANIFEST
  	if (!error && cache_authorized && root_recheck &&
  	    !native_owner_publish_boot_manifest(root_device, "04769D26-2CA0-4825-B443-E2E5F88300F2",
-@@ -8117,6 +8154,17 @@ load_init_program_at_path(proc_t p, user_addr_t scratch_addr, const char* path,
+@@ -8117,6 +8175,17 @@ load_init_program_at_path(proc_t p, user_addr_t scratch_addr, const char* path,
  	init_exec_args.fname = argv0;
  	init_exec_args.argp = scratch_addr;
  	init_exec_args.envp = envp;
@@ -89,7 +119,7 @@ index bcdc36a..f229c59 100644
  
  	/*
  	 * So that init task is set with uid,gid 0 token
-@@ -8181,6 +8229,8 @@ load_init_program(proc_t p)
+@@ -8181,6 +8250,8 @@ load_init_program(proc_t p)
  	user_addr_t init_envp = USER_ADDR_NULL;
  #if defined(XNU_OWNER_CACHE_MOUNT) && XNU_OWNER_CACHE_MOUNT
  	int cache_error = native_owner_cache_prepare(p, (user_addr_t)scratch_addr, &init_envp);

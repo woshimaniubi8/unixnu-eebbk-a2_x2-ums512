@@ -72,6 +72,9 @@ DATA_SKELETON = (
     'keybags', 'keybags/backup',
     'mobile/Library/Preferences', 'mobile/Library/Caches', 'mobile/Library/Logs',
     'mobile/Containers', 'mobile/Documents', 'mobile/Media', 'mobile/tmp',
+    'containers/Bundle', 'containers/Temp', 'mobile/Library/SpringBoard',
+    'mobile/Library/Caches/MappedImageCache/Session',
+    'mobile/Library/Caches/com.apple.springboard',
 )
 
 
@@ -351,130 +354,60 @@ def probe_mount_fstab_schema(mount_root):
             print("   ---")
 
 
-def seed_launchservices_defaults(tree, seed):
-    """Pre-create the LaunchServices first-boot files inside the seed.
+def populate_data_root(mount, device):
+    """The root of OwnerData is already /private/var on the device."""
+    for rel in DATA_SKELETON:
+        (mount / rel).mkdir(parents=True, exist_ok=True)
+    overrides = mount / "db/com.apple.xpc.launchd/disabled.plist"
+    overrides.parent.mkdir(parents=True, exist_ok=True)
+    policy = (device / "seed-overrides/disabled.plist").read_bytes()
+    if plistlib.loads(policy).get("com.apple.datamigrator"):
+        raise ValueError("DataMigrator must run on a fresh seed")
+    overrides.write_bytes(policy)
+    overrides.chmod(0o644)
+    # Keep the board runtime files at the paths used by the mounted OS.
+    for source, relative in (("bbk-skip-mcm.dylib", "usr/lib/bbk-skip-mcm.dylib"),
+                             ("bbk-rbd-launcher", "ngpu/rbd-launcher")):
+        dst = mount / relative
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(device / "build" / source, dst)
+        dst.chmod(0o755)
+    for rel in ("private/var", "ngpu/daemons/com.bbk.late-mount.plist",
+                "mobile/Library/Preferences/com.apple.purplebuddy.plist"):
+        if (mount / rel).exists():
+            raise ValueError(f"unexpected first-boot state in OwnerData: {rel}")
 
-    lsd builds these while seeding and its MobileInstallation syncup never
-    finishes on this port, so every LaunchServices client waits for the
-    database forever.  An empty but valid pair lets
-    -[LSDatabaseBuilder createAndSeedLocalDatabase:] take its already-seeded
-    path instead of entering the syncup that hangs.
-    """
-    mount = seed.parent / "seed-lsd-mount"
-    run(["hdiutil", "detach", str(mount), "-force"], tree, check=False)
-    if mount.exists():
-        shutil.rmtree(mount, ignore_errors=True)
-    mount.mkdir(parents=True, exist_ok=True)
-    run(["hdiutil", "attach", "-nobrowse", "-readwrite", "-noverify",
-         "-mountpoint", str(mount), str(seed)], tree)
-    try:
-        # The original usermanagerd needs the Data skeleton before it can
-        # create the system/default/persona records (UniXNU's own offline
-        # fixture does the same); an almost empty Data volume leaves keybagd
-        # in MKB_INIT and every user-domain service launch fails.
-        for rel in DATA_SKELETON:
-            (mount / "private/var" / rel).mkdir(parents=True, exist_ok=True)
-        # Leave /private/var/keybags/systembag.kb absent: keybagd asks the AKS
-        # for the system bag (selector 14), gets NotFound and creates one
-        # through create_bag/save_bag.  An empty plist here fails validation.
-        target = mount / "private/var/db/lsd"
-        target.mkdir(parents=True, exist_ok=True)
-        for name in ("com.apple.lsdidentifiers.plist", "com.apple.lsdschemes.plist"):
-            (target / name).write_bytes(plistlib.dumps({}, fmt=plistlib.FMT_BINARY))
-        # The FairPlay / activation / Bluetooth daemons cannot work on this board
-        # (no FairPlay keys, no radio while bbk-wcn=0), so launchd restarts them
-        # every couple of seconds.  That spawn storm keeps the single-queue eMMC
-        # busy and makes every interaction take tens of seconds, so disable them
-        # through launchd's own override file.
-        overrides = mount / "db/com.apple.xpc.launchd"
-        overrides.mkdir(parents=True, exist_ok=True)
-        disabled = overrides / "disabled.plist"
-        # Always (re)write it: the stock seed already carries a disabled.plist,
-        # so an "if not exists" guard silently kept the stock content and the
-        # daemons above kept respawning.
-        disabled.write_bytes(plistlib.dumps({
-            "com.apple.fairplayd.A2": True,
-            "com.apple.fairplayd": True,
-            "com.apple.triald": True,
-            "com.apple.bluetoothd": True,
-        }, fmt=plistlib.FMT_XML))
-        print(f"seed launchd overrides: {disabled.relative_to(mount)}", flush=True)
-        # The boot flow puts a 256 MiB tmpfs on top of the Data union a few
-        # seconds in, so everything usermanagerd writes (its session keybag)
-        # only reaches RAM and the next boot cannot load the session.  This job
-        # re-mounts the real APFS volume above the tmpfs once it shows up; the
-        # guard keeps it from stacking mounts on every interval.
-        late_daemons = mount / "ngpu/daemons"
-        late_daemons.mkdir(parents=True, exist_ok=True)
-        late_plist = late_daemons / "com.bbk.late-mount.plist"
-        if not late_plist.exists():
-            late_plist.write_bytes(plistlib.dumps({
-                "Label": "com.bbk.late-mount",
-                "ProgramArguments": [
-                    "/bin/sh", "-c",
-                    "if ! /sbin/mount | /usr/bin/grep -q 'on /private/var.*disk5s2'; "
-                    "then /sbin/mount -t apfs -o union,cprotect /dev/disk5s2 /private/var; fi",
-                ],
-                "RunAtLoad": True,
-                "StartInterval": 20,
-                "StandardOutPath": "/dev/console",
-                "StandardErrorPath": "/dev/console",
-            }, fmt=plistlib.FMT_XML))
-            print(f"seed late-mount job: {late_plist.relative_to(mount)}", flush=True)
-        # The seed may be mounted with its root at /private/var or at /; write
-        # both layouts so the overlay is found either way.
-        for extra in ("private/var/ngpu/daemons", "private/var/db/com.apple.xpc.launchd"):
-            dup = mount / extra
-            dup.mkdir(parents=True, exist_ok=True)
-            src = late_plist if extra.endswith("daemons") else disabled
-            if src.exists():
-                (dup / src.name).write_bytes(src.read_bytes())
-        # launchd only accepts LaunchDaemon plists owned by root:wheel; the seed is
-        # built as the CI user, so a 501-owned job is silently ignored.
-        for owned in (late_plist, disabled):
-            if owned.exists():
-                for cmd in (["sudo", "chown", "0:0", str(owned)], ["sudo", "chmod", "644", str(owned)]):
-                    subprocess.run(cmd, check=False, capture_output=True)
-        for child in sorted(target.iterdir()):
-            print(f"seed lsd default: {child.relative_to(mount)}", flush=True)
-        interposer = Path(__file__).resolve().parents[1] / "build/bbk-skip-mcm.dylib"
-        if interposer.is_file():
-            libdir = mount / "usr/lib"
-            libdir.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(interposer, libdir / "bbk-skip-mcm.dylib")
-            print(f"seed lsd MCM interposer: {libdir / 'bbk-skip-mcm.dylib'}", flush=True)
-        else:
-            print(f"warning: lsd MCM interposer not built: {interposer}", file=sys.stderr)
-        # Optional: a LaunchServices database taken from an activated iPad.
-        # lsd then starts with a finished store instead of building one from an
-        # almost empty Data volume, which is the step that never completes here.
-        ls_cache = Path(__file__).resolve().parents[1] / "build/ls-cache"
-        if ls_cache.is_dir():
-            targets = (mount / "db/lsd",
-                       mount / "mobile/Library/Caches/com.apple.LaunchServices")
-            copied = 0
-            for target in targets:
-                target.mkdir(parents=True, exist_ok=True)
-                for item in sorted(ls_cache.iterdir()):
-                    if not item.is_file():
-                        continue
-                    shutil.copyfile(item, target / item.name)
-                    copied += 1
-                    print(f"seed LaunchServices cache: {target / item.name}", flush=True)
-            print(f"seed LaunchServices cache files: {copied}", flush=True)
-        else:
-            print(f"note: no LaunchServices cache staged at {ls_cache}", flush=True)
-        launcher = Path(__file__).resolve().parents[1] / "build/bbk-rbd-launcher"
-        if launcher.is_file():
-            ngpu = mount / "private/var/ngpu"
-            ngpu.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(launcher, ngpu / "rbd-launcher")
-            (ngpu / "rbd-launcher").chmod(0o755)
-            print(f"seed runningboardd launcher: {ngpu / 'rbd-launcher'}", flush=True)
-        else:
-            print(f"warning: runningboardd launcher not built: {launcher}", file=sys.stderr)
-    finally:
-        run(["hdiutil", "detach", str(mount)], tree, check=False)
+
+def finish_data_seed(tree, seed):
+    mount = seed.parent / "seed-final-mount"
+    mount.mkdir(exist_ok=True)
+    if mount.is_symlink() or any(mount.iterdir()):
+        raise ValueError(f"need an empty, local mount point: {mount}")
+    for owners in ("off", "on"):
+        run(["hdiutil", "attach", "-nobrowse", "-readwrite", "-owners", owners,
+             "-mountpoint", str(mount), str(seed)], tree)
+        try:
+            if not os.path.ismount(mount):
+                raise RuntimeError(f"OwnerData is not mounted at {mount}")
+            if owners == "off":
+                populate_data_root(mount, Path(__file__).resolve().parents[1])
+                continue
+            # Ownership is meaningful only on a mount with owners enabled.
+            # Do not traverse symlinks copied from the original var tree.
+            for rel, uid in (("ngpu", 0), ("db/com.apple.xpc.launchd", 0),
+                             ("keybags", 0), ("mobile", 501)):
+                path = mount / rel
+                if path.is_symlink() or not path.is_dir():
+                    raise ValueError(f"invalid OwnerData directory: {rel}")
+                run(["sudo", "chown", "-RP", f"{uid}:{uid}", str(path)], tree)
+            for rel, uid in (("mobile/Library/Preferences", 501), ("keybags", 0),
+                             ("db/com.apple.xpc.launchd/disabled.plist", 0)):
+                info = (mount / rel).lstat()
+                if (info.st_uid, info.st_gid) != (uid, uid):
+                    raise RuntimeError(f"wrong owner in seed: {rel}")
+            print("OwnerData: normal Setup, mobile 501:501, DataMigrator enabled", flush=True)
+        finally:
+            run(["hdiutil", "detach", str(mount)], tree)
 
 
 def main():
@@ -509,7 +442,8 @@ def main():
         return 0
     if args.force:
         fixture = output.parent
-        for name in ("owner-data-32.cdr", "seed.json", "preboot.json"):
+        for name in ("owner-data-32.cdr", "seed.json", "preboot.json",
+                     "owner-data-32.dbr", "owner-data-8g.dbr"):
             (fixture / name).unlink(missing_ok=True)
 
     dmg = extract_os_dmg(tree)
@@ -554,7 +488,7 @@ def main():
         finally:
             shutil.rmtree(firmware, ignore_errors=True)
         build_trust_bundle(tree, device, output.parent / "trustcache.bundle", watchdogd)
-        seed_launchservices_defaults(tree, output)
+        finish_data_seed(tree, output)
     finally:
         if attached and not args.keep_mounted:
             run(["hdiutil", "detach", str(mountpoint)], tree, check=False)

@@ -197,13 +197,8 @@ bbk-a2-launchd-mmap-trace.patch
 bbk-a2-spawn-fail-trace.patch
 
 bbk-a2-exec-fail-trace.patch
-bbk-a2-owner-data-real-volume.patch
-bbk-a2-no-data-tmpfs.patch
-bbk-a2-owner-data-keybag.patch
 bbk-a2-rename-swap-fallback.patch
 bbk-a2-exchange-fallback.patch
-bbk-a2-late-data-remount.patch
-bbk-a2-ignore-umd-panic.patch
 gop-bbk-weak-display-probe.patch
 bbk-a2-iogmd-nonfatal.patch
 

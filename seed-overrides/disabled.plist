@@ -10,7 +10,5 @@
 	<true/>
 	<key>com.apple.bluetoothd</key>
 	<true/>
-	<key>com.apple.datamigrator</key>
-	<true/>
 </dict>
 </plist>

@@ -30,14 +30,7 @@ extern "C" size_t native_aks_device_id(uint8_t *out, size_t capacity);
 namespace {
 constexpr uint32_t kSelLockState = 7, kSelGetSystem = 14, kSelDeviceState = 17, kSelExtendedDeviceState = 35;
 constexpr uint32_t kSelWrapKey = 10, kSelUnwrapKey = 11, kSelBagUuid = 23, kSelGeneration = 40, kSelCacheFlow = 160;
-constexpr uint32_t kSelConfiguration = 31;
-constexpr uint32_t kSelCreateBag = 2, kSelSaveBag = 3, kSelLoadBag = 6, kSelInternalState = 16;
 constexpr size_t kTagBytes = 8, kMaxKeyBytes = 256;
-constexpr size_t kBagBytes = 65536;
-uint8_t gBag[kBagBytes];
-size_t gBagLen;
-uint8_t gBagUuid[16];
-constexpr IOReturn kAksNotFound = (IOReturn)0xe00002f0;   // keybagd loads systembag.kb on this result
 constexpr uint64_t kUnlockedSinceBoot = 4;
 constexpr uint32_t kStateFlags = 4;
 constexpr uint64_t kSystemHandle = 0;
@@ -143,22 +136,6 @@ void wrapStream(const uint8_t key[32], const uint8_t tag[kTagBytes], const uint8
         for (size_t i = 0; i < 32 && at + i < n; ++i) out[at + i] = in[at + i] ^ digest[i];
     }
 }
-IOReturn readInput(IOExternalMethodArguments *args, uint8_t *dst, size_t cap, size_t *n) {
-    size_t len = 0;
-    if (args->structureInputDescriptor) {
-        len = args->structureInputDescriptor->getLength();
-        if (len > cap) return kIOReturnNoSpace;
-        if (len && args->structureInputDescriptor->readBytes(0, dst, len) != len) return kIOReturnError;
-    } else if (args->structureInput && args->structureInputSize) {
-        len = args->structureInputSize;
-        if (len > cap) return kIOReturnNoSpace;
-        memcpy(dst, args->structureInput, len);
-    } else {
-        return kIOReturnBadArgument;
-    }
-    *n = len;
-    return kIOReturnSuccess;
-}
 IOReturn writeOutput(IOExternalMethodArguments *args, const uint8_t *data, size_t n) {
     if (args->structureOutputDescriptor) {
         if (n > args->structureOutputDescriptor->getLength()) return kIOReturnNoSpace;
@@ -170,28 +147,6 @@ IOReturn writeOutput(IOExternalMethodArguments *args, const uint8_t *data, size_
     for (size_t i = 0; i < n; ++i) ((uint8_t *)args->structureOutput)[i] = data[i];
     args->structureOutputSize = (uint32_t)n;
     return kIOReturnSuccess;
-}
-size_t configPut(uint8_t *buf, size_t len, const char *key, uint8_t value) {
-    size_t n = strlen(key);
-    buf[len++] = 0x30;
-    buf[len++] = (uint8_t)(n + 5);
-    buf[len++] = 0x0c;
-    buf[len++] = (uint8_t)n;
-    memcpy(buf + len, key, n);
-    len += n;
-    buf[len++] = 0x02;
-    buf[len++] = 0x01;
-    buf[len++] = value;
-    return len;
-}
-size_t configuration(uint8_t *buf, size_t cap) {
-    size_t len = 2;
-    len = configPut(buf, len, "bd", 0);
-    len = configPut(buf, len, "gp", 0);
-    len = configPut(buf, len, "mua", 10);
-    buf[0] = 0x31;
-    buf[1] = (uint8_t)(len - 2);
-    return len < cap ? len : 0;
 }
 IOReturn wrapKey(IOExternalMethodArguments *args) {
     size_t n = args->structureInputSize;
@@ -288,29 +243,8 @@ public:
             break;
         case kSelGetSystem:
             if (args->scalarOutputCount < 1 || !args->scalarOutput) { rc = kIOReturnBadArgument; break; }
-            if (!gBagLen) { rc = kAksNotFound; break; }
             args->scalarOutput[0] = kSystemHandle;
             args->scalarOutputCount = 1;
-            rc = kIOReturnSuccess;
-            break;
-        case kSelCreateBag:
-            gBagLen = 0;
-            memset(gBagUuid, 0, sizeof gBagUuid);
-            if (args->scalarOutput && args->scalarOutputCount >= 1) args->scalarOutput[0] = kSystemHandle;
-            args->scalarOutputCount = 1;
-            rc = kIOReturnSuccess;
-            break;
-        case kSelSaveBag: {
-            size_t n = 0;
-            rc = readInput(args, gBag, sizeof gBag, &n);
-            if (rc == kIOReturnSuccess) gBagLen = n;
-            break;
-        }
-        case kSelLoadBag:
-            rc = gBagLen ? writeOutput(args, gBag, gBagLen) : kAksNotFound;
-            break;
-        case kSelInternalState:
-            args->scalarOutputCount = 0;
             rc = kIOReturnSuccess;
             break;
         case kSelLockState:
@@ -318,13 +252,6 @@ public:
                      ? kIOReturnSuccess : kIOReturnBadArgument;
             if (rc == kIOReturnSuccess) args->scalarOutput[0] = kUnlockedSinceBoot;
             break;
-        case kSelConfiguration: {
-            uint8_t der[64];
-            size_t n = configuration(der, sizeof der);
-            if (!n) { rc = kIOReturnNoSpace; break; }
-            rc = writeOutput(args, der, n);
-            break;
-        }
         case kSelDeviceState:
         case kSelExtendedDeviceState: {
             if (args->scalarInputCount > 1 || args->scalarOutputCount != 0) { rc = kIOReturnBadArgument; break; }
@@ -337,15 +264,6 @@ public:
         case kSelWrapKey: rc = wrapKey(args); break;
         case kSelUnwrapKey: rc = unwrapKey(args); break;
         case kSelBagUuid: rc = bagUuid(args); break;
-          // 125/127 are the two halves of the identity migration the update-install
-          // path runs; there is no keybag to move on this board, so report that the
-          // migration finished instead of failing the whole boot task.
-          // 135 is the Enhanced-APFS keybag-cookie setter; there is no SEP
-          // cookie to store, so accept it instead of failing keybagd's save.
-          case 125: case 127: case 135:
-              args->scalarOutputCount = 0;
-              rc = kIOReturnSuccess;
-              break;
         case kSelGeneration:
             if (args->scalarInputCount != 2 || !args->scalarOutput || args->scalarOutputCount != 1) { rc = kIOReturnBadArgument; break; }
             args->scalarOutput[0] = 0;

@@ -200,37 +200,6 @@
 		};
 	};
 
-	/*
-	 * Apple's mount reads IODeviceTree:/filesystems/fstab for the user-space
-	 * mount table.  The ramdisk branch (vol.fs_ephemeral) copies the template
-	 * directory into a tmpfs, and parses size= from vol.fs_mntopts in units of
-	 * 512-byte blocks: 256 MiB / 512 = 524288 = 0x80000.
-	 * The 32 MiB seed is a template, not the live tmpfs capacity limit.
-	 */
-	filesystems {
-		e-apfs;
-
-		fstab {
-			/*
-			 * The offline Data seed lives in its own RAM APFS container, while
-			 * Apple's get_data_volume() only searches the boot container for
-			 * APFS_VOL_ROLE_DATA.  Keep the non-main environment so that lookup
-			 * is a warning instead of the phase-2 "missing data volume" exit;
-			 * the ephemeral entry below still mounts the seed template as tmpfs.
-			 */
-			os_env_type = <0>;
-			max_fs_entries = <1>;
-
-			ephemeral-data-vol {
-				vol.fs_ephemeral;
-				vol.fs_file = "/private/var";
-				vol.fs_name = "Data";
-				vol.fs_type = "rw";
-				vol.fs_mntopts = "nosuid,nodev,size=524288,template=/private/var/";
-				vol.fs_mntorder = <0>;
-				vol.fs_passno = <2>;
-			};
-		};
-	};
-
+	/* OwnerData is a persistent RamBlock volume mounted by XNU before init.
+	 * A recovery fstab would put a temporary volume over /private/var. */
 };
