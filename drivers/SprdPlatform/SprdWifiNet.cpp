@@ -333,6 +333,7 @@ int apple80211(bool set, apple80211req &rq) {
     nw_bss_info b; const int count = nw_wifi_bss_count();
     for (int i = 0; i < count; i++) if (!nw_wifi_bss_get(i, &b) && !memcmp(b.bssid, st.bssid, 6)) { fill_result(out.res, b); return copy_out(rq, &out.res, sizeof out.res); }
     return ENOENT; }
+  case kAuthType: case kCipherKey: return answer_value(rq, 0);
   default: return EOPNOTSUPP;
   }
 }
