@@ -412,8 +412,8 @@ def seed_launchservices_defaults(tree, seed):
                 "Label": "com.bbk.late-mount",
                 "ProgramArguments": [
                     "/bin/sh", "-c",
-                    "if /sbin/mount | /usr/bin/grep -q 'tmpfs on /private/var'; "
-                    "then /sbin/mount -t apfs -o union /dev/disk5s2 /private/var; fi",
+                    "if ! /sbin/mount | /usr/bin/grep -q 'on /private/var.*disk5s2'; "
+                    "then /sbin/mount -t apfs -o union,cprotect /dev/disk5s2 /private/var; fi",
                 ],
                 "RunAtLoad": True,
                 "StartInterval": 20,
