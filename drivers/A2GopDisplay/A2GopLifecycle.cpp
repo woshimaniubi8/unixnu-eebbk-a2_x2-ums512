@@ -280,6 +280,35 @@ void native_legacy_copy_timing_observed(uint64_t ticks,uint64_t bytes) {
     }
 }
 
+// Sample one held BGRA frame in 16 and the first one after a gap. Only aggregate
+// counts leave the display work loop. The copy layout has already been checked.
+void a2_observe_bgra_copy(const void *source, uint64_t srcStride,
+    const volatile void *destination, uint64_t dstStride, uint32_t width, uint32_t height,
+    uint32_t format, uint32_t planes) {
+    static uint64_t sequence, previous;
+    uint64_t now = mach_absolute_time(), gap = 0;
+    if (sequence) absolutetime_to_nanoseconds(now - previous, &gap);
+    previous = now;
+    if (++sequence != 1 && (sequence % 16) && gap < 250000000) return;
+    unsigned total = 0, different = 0, white = 0, black = 0, transparent = 0;
+    for (uint32_t y = 16; y < height; y += 32) {
+        const auto *in = static_cast<const unsigned char *>(source) + y * srcStride;
+        const auto *out = reinterpret_cast<const volatile uint32_t *>(
+            static_cast<const volatile unsigned char *>(destination) + y * dstStride);
+        for (uint32_t x = 16; x < width; x += 32) {
+            uint32_t v;
+            __builtin_memcpy(&v, in + 4 * x, sizeof(v));
+            ++total;
+            different += v != out[x];
+            white += (v & 0xffffff) == 0xffffff;
+            black += (v & 0xffffff) == 0;
+            transparent += (v >> 24) == 0;
+        }
+    }
+    printf("A2 bgra n=%llu format=%08x planes=%u samples=%u mismatch=%u white=%u black=%u alpha0=%u\n",
+        sequence, format, planes, total, different, white, black, transparent);
+}
+
 static uint64_t elapsedMicroseconds(uint64_t start, uint64_t end) {
     uint64_t nanoseconds = 0;
     absolutetime_to_nanoseconds(end - start, &nanoseconds);

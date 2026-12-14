@@ -214,3 +214,6 @@ bbk-a2-backboardd-sigbus-evidence.patch
 
 # Use ARM64 Normal NC for real-time buffers on UMS512.
 bbk-a2-ucnormal-memory.patch
+
+# Observe desktop app deadlines, CPU availability and bounded rendering faults.
+bbk-a2-desktop-diagnostics.patch

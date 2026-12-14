@@ -51,6 +51,40 @@ int main() {
 
 
 class TestCadence(unittest.TestCase):
+    def test_sample_padded_copy(self):
+        text = SOURCE.read_text(encoding='utf-8')
+        start = text.index('void a2_observe_bgra_copy(')
+        end = text.index('static uint64_t elapsedMicroseconds(', start)
+        stubs = STUBS.split('static volatile uint64_t vsyncEvents')[0] + r'''
+static uint64_t stamp = 0;
+static uint64_t mach_absolute_time() { return stamp; }
+static void absolutetime_to_nanoseconds(uint64_t ticks, uint64_t *ns) { *ns = ticks; }
+'''
+        driver = r'''
+int main() {
+    uint32_t src[50][64] = {}, dst[50][50] = {};
+    src[16][16] = dst[16][16] = 0xffffffff;
+    src[48][16] = dst[48][16] = 0xff000000;
+    src[48][48] = dst[48][48] = 0xff002345;
+    for (unsigned i = 1; i <= 17; ++i) {
+        if (i == 16) dst[48][48] = 0;
+        stamp += i == 17 ? 250000000 : 16000000;
+        a2_observe_bgra_copy(src, sizeof(src[0]), dst, sizeof(dst[0]), 50, 50, 0x42475241, 0);
+    }
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / 'sample.cpp'
+            exe = Path(tmp) / ('sample.exe' if os.name == 'nt' else 'sample')
+            source.write_text(stubs + text[start:end] + driver, encoding='utf-8')
+            subprocess.run([os.environ.get('CXX', 'c++'), '-std=c++14', '-O2', '-Wall',
+                            '-Wextra', '-Werror', '-D__USE_MINGW_ANSI_STDIO=1', str(source),
+                            '-o', str(exe)], check=True)
+            lines = subprocess.check_output([str(exe)], text=True).splitlines()
+        self.assertEqual(lines, [
+            f'A2 bgra n={n} format=42475241 planes=0 samples=4 mismatch={diff} white=1 black=2 alpha0=1'
+            for n, diff in [(1, 0), (16, 1), (17, 1)]])
+
     def test_window(self):
         text = SOURCE.read_text(encoding='utf-8')
         start = text.index('static uint64_t elapsedMicroseconds(')
