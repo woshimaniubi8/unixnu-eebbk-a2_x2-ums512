@@ -674,7 +674,7 @@ void native_legacy_display_probe(void) {
     if(PE_parse_boot_argn("bbk-display-fill",&fillColor,sizeof(fillColor)) && fillColor) {
         const IOByteCount fbBytes=IOByteCount(video.v_rowBytes)*video.v_height;
         IODeviceMemory *fbMemory=IODeviceMemory::withRange(video.v_baseAddr,fbBytes);
-        IOMemoryMap *fbMap=fbMemory?fbMemory->map(kIOMapAnywhere|kIOMapInhibitCache):nullptr;
+        IOMemoryMap *fbMap=fbMemory?fbMemory->map(kIOMapAnywhere|kIOMapWriteCombineCache):nullptr;
         if(fbMemory)fbMemory->release();
         if(fbMap) {
             volatile uint32_t *fb=reinterpret_cast<volatile uint32_t *>(fbMap->getVirtualAddress());
