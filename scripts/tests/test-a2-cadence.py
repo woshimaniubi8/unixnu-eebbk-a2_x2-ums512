@@ -14,6 +14,11 @@ SOURCE = Path(__file__).resolve().parents[2] / 'drivers/A2GopDisplay/A2GopLifecy
 STUBS = r'''
 #include <stdio.h>
 #include <stdlib.h>
+#if defined(__MINGW32__) && !defined(__MINGW64_VERSION_MAJOR)
+// MinGW.org GCC checks bare printf against MSVCRT even with ANSI stdio enabled.
+// Use its C99 entry point so -Werror still validates the kernel's %llu fields.
+#define printf __mingw_printf
+#endif
 using uint64_t = unsigned long long;
 using uint32_t = unsigned int;
 static volatile uint64_t vsyncEvents[6];
@@ -27,8 +32,10 @@ static void absolutetime_to_nanoseconds(uint64_t ticks, uint64_t *ns) { *ns = ti
 '''
 DRIVER = r'''
 int main() {
-    uint64_t now = 0, us = 0, frame = 0;
-    while (scanf("%llu", &us) == 1) {
+    uint64_t now = 0, frame = 0;
+    char line[32];
+    while (fgets(line, sizeof line, stdin)) {
+        uint64_t us = strtoull(line, nullptr, 10);
         ++frame;
         now += us * 10;
         vsyncEvents[1] = vsyncEvents[1] + 3;
@@ -65,13 +72,27 @@ class TestCadence(unittest.TestCase):
             output = subprocess.run([str(exe)], input='\n'.join(map(str, inputs)) + '\n',
                                     text=True, capture_output=True, check=True).stdout.splitlines()
         summary = [line for line in output if line.startswith('M151W ')]
+        details = [line for line in output if line.startswith('M151X ')]
         samples = [line for line in output if line.startswith('M151 display: cpu ')]
         self.assertEqual(len(summary), len(inputs) // 120)
+        self.assertEqual(len(details), len(summary))
         self.assertEqual(len(samples), len(summary) + 12)
-        self.assertEqual(len(output), len(summary) + len(samples))
+        self.assertEqual(len(output), len(summary) + len(details) + len(samples))
+        for line in output:
+            self.assertLessEqual(len(line.encode('ascii')) + 2, 255)
         self.assertTrue(samples[0].endswith('interval_us=0'))
         self.assertTrue(samples[11].endswith('interval_us=50000'))
-        for index, line in enumerate(summary, 1):
+        # Check the longest possible records, even if no test input reaches
+        # every upper bound at once. Reserve two bytes for CRLF on the wire.
+        limits = dict(n=120, gap_ge_250ms=120, active_n=120,
+                      active_p50_us=249999, active_p95_us=249999, active_p99_us=249999,
+                      hz=2**32 - 1, accepted=2**32 - 1, rejected=2**32 - 1, retired=2**32 - 1)
+        for line in (summary[0], details[0]):
+            fields = line.split()
+            keys = [entry.split('=')[0] for entry in fields[1:]]
+            longest = fields[0] + ''.join(f' {k}={limits.get(k, 2**64 - 1)}' for k in keys)
+            self.assertLessEqual(len(longest.encode('ascii')) + 2, 255, msg=longest)
+        for index, (line, detail) in enumerate(zip(summary, details), 1):
             at = index * 120
             previous = max(1, at - 120)
             values = sorted(inputs[previous:at])
@@ -86,6 +107,10 @@ class TestCadence(unittest.TestCase):
                     rank = -(-len(data) * pct // 100)
                     expected[f'{label}p{pct}_us'] = data[rank - 1] if data else 0
             actual = {k: int(v) for k, v in (entry.split('=') for entry in line.split()[1:])}
+            extra = {k: int(v) for k, v in (entry.split('=') for entry in detail.split()[1:])}
+            self.assertEqual(actual.keys() & extra.keys(), {'frame'})
+            self.assertEqual(actual['frame'], extra['frame'])
+            actual.update(extra)
             self.assertEqual(actual, expected, msg=f'at frame {at}')
 
 

@@ -334,12 +334,16 @@ struct A2CadenceWindow {
         }
         if (frame % Frames) return;
         const unsigned active = count - gaps;
+        // The A2 console truncates each printf at 255 bytes. Join the two
+        // records by frame even when other CPUs log between them.
         printf("M151W frame=%llu n=%u wall_us=%llu busy_us=%llu p50_us=%llu p95_us=%llu p99_us=%llu max_us=%llu "
-               "gap_ge_250ms=%u gap_us=%llu active_n=%u active_p50_us=%llu active_p95_us=%llu active_p99_us=%llu "
-               "hz=%u ticks=%llu late=%llu accepted=%u rejected=%u retired=%u\n",
+               "gap_ge_250ms=%u gap_us=%llu\n",
             frame, count, elapsedMicroseconds(start, now), elapsedMicroseconds(0, busyTicks),
             percentile(count, 50), percentile(count, 95), percentile(count, 99), sortedUs[count - 1],
-            gaps, gapUs, active, percentile(active, 50), percentile(active, 95), percentile(active, 99),
+            gaps, gapUs);
+        printf("M151X frame=%llu active_n=%u active_p50_us=%llu active_p95_us=%llu active_p99_us=%llu "
+               "hz=%u ticks=%llu late=%llu accepted=%u rejected=%u retired=%u\n",
+            frame, active, percentile(active, 50), percentile(active, 95), percentile(active, 99),
             vsyncHz, vsyncEvents[1] - ticks, vsyncEvents[3] - late,
             native_legacy_swap_accepted_count - accepted, native_legacy_swap_rejected_count - rejected,
             native_legacy_retirement_calls - retired);
