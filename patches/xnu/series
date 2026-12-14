@@ -211,3 +211,6 @@ bbk-a2-lifecycle-service-trace.patch
 
 # Correlate backboardd ARM64 aborts with Mach-to-SIGBUS translation.
 bbk-a2-backboardd-sigbus-evidence.patch
+
+# Use ARM64 Normal NC for real-time buffers on UMS512.
+bbk-a2-ucnormal-memory.patch

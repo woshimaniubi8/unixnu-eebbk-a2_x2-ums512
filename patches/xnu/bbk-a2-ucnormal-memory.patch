@@ -1,0 +1,34 @@
+--- a/pexpert/pexpert/arm64/BCM2837.h
++++ b/pexpert/pexpert/arm64/BCM2837.h
+@@ -24,4 +24,7 @@
+  * use XNU's existing 16K boot/runtime/user mapping implementations.
++ * UMS512 Cortex-A55/A75 support Normal NC (MAIR 0x44). Use XNU's native
++ * real-time buffer mapping and matching commpage capability for DC ZVA.
+  * All kernel and component compilations consume this same installed header.
+  */
++#define HAS_UCNORMAL_MEM          1
+ #define __ARM_16K_PG__            1
+--- a/osfmk/arm64/sleh.c
++++ b/osfmk/arm64/sleh.c
+@@ -1747,2 +1747,21 @@
+ 	if (bbk_trace_ui_fault) {
++		/* Sample the current user translation without faulting in a page. */
++		if (codes[0] == EXC_ARM_DA_ALIGN) {
++			/* mmu_uvtop masks out the attributes. Keep only the type or fault status. */
++			uint64_t par;
++			boolean_t intr = ml_set_interrupts_enabled(FALSE);
++			__asm__ volatile("at s1e0w, %1\n\tisb sy\n\tmrs %0, PAR_EL1"
++			    : "=r" (par) : "r" ((uint64_t)fault_addr) : "memory");
++			(void) ml_set_interrupts_enabled(intr);
++			printf("A2 align-at: pid=%d failed=%u attr_or_fst=0x%x\n", bbk_abort_pid,
++			    (unsigned)(par & 1), (unsigned)((par & 1) ? ((par >> 1) & 0x3f) : (par >> 56)));
++			ppnum_t pn = pmap_find_phys_nofault(vm_map_pmap(current_map()), fault_addr);
++			if (pn != 0) {
++				printf("A2 align-map: pid=%d managed=%d wimg=0x%x rt=0x%x rt_idx=%u\n",
++				    bbk_abort_pid, (int)pmap_valid_page(pn), pmap_cache_attributes(pn),
++				    (unsigned)VM_WIMG_RT, (unsigned)CACHE_ATTRINDX_RT);
++			} else {
++				printf("A2 align-map: pid=%d no user translation\n", bbk_abort_pid);
++			}
++		}
+ 		vm_map_offset_t queries[2] = { fault_addr, get_saved_state_fp(state) };
