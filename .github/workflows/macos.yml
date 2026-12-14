@@ -576,32 +576,7 @@ jobs:
           print('PASS: final image retains late IOAcceleratorES registration and scoped grants')
           PY
 
-      - name: Build the lsd MCM skip interposer
-        if: ${{ inputs.data_seed }}
-        run: |
-          set -euxo pipefail
-          mkdir -p "$GITHUB_WORKSPACE/device/build"
-          xcrun --sdk iphoneos clang -target arm64-apple-ios17.0 -dynamiclib -undefined dynamic_lookup \
-            -lobjc \
-            -o "$GITHUB_WORKSPACE/device/build/bbk-skip-mcm.dylib" \
-            "$GITHUB_WORKSPACE/device/scripts/bbk-skip-mcm.c"
-          # dyld refuses to map an unsigned dylib into a platform binary, and an
-          # lsd that cannot load its inserted library never reaches launchd's
-          # bootstrap, which is exactly the m326 hang.  Ad-hoc sign it.
-          codesign --force --sign - "$GITHUB_WORKSPACE/device/build/bbk-skip-mcm.dylib"
-          codesign -d --verbose=2 "$GITHUB_WORKSPACE/device/build/bbk-skip-mcm.dylib" 2>&1 | head -5
-          # xpcproxy declines to exec runningboardd on this image; launchd runs
-          # this launcher instead and the launcher execs the daemon itself.
-          xcrun --sdk iphoneos clang -target arm64-apple-ios17.0 \
-            -o "$GITHUB_WORKSPACE/device/build/bbk-rbd-launcher" \
-            "$GITHUB_WORKSPACE/device/scripts/bbk-rbd-launcher.c"
-          codesign --force --sign - "$GITHUB_WORKSPACE/device/build/bbk-rbd-launcher"
-
       - name: Prepare the Data seed
-        env:
-          # The lsd interposer adds a trust-cache entry, so the bundle digest
-          # moves; this experiment accepts it and prints the new pin.
-          BBK_ALLOW_TRUST_DIGEST: "1"
         # The offline OS image has no writable Data volume: the OS window carries
         # only the read-only system volume.  The payload supplies the Data volume
         # as Payloads/scratch-data.img (ADT RAMDisk + ephemeral-storage), built
@@ -800,7 +775,7 @@ jobs:
       - name: Upload payload image (Apple-derived)
         # boolean inputs compare as booleans, not strings; hashFiles is not
         # needed (if-no-files-found reports a missing payload instead).
-        if: ${{ always() && inputs.upload_images }}
+        if: ${{ success() && inputs.upload_images }}
         uses: actions/upload-artifact@v4
         with:
           name: payload

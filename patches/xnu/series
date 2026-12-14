@@ -205,3 +205,6 @@ bbk-a2-iogmd-nonfatal.patch
 bbk-a2-iodma-prepare.patch
 
 bbk-a2-iodma-readbytes-prepare.patch
+
+# Fill gaps in M93 and the UI exit traces without changing existing reports.
+bbk-a2-lifecycle-service-trace.patch

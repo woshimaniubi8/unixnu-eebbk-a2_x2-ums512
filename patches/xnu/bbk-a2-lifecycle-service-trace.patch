@@ -1,0 +1,62 @@
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -2073,6 +2073,27 @@
+ 		}
+ 		printf("\n");
+ 	}
++
++	/* Supplement M93 only for services it does not already trace.
++	 * set_proc_name stores at most 32 bytes of the executable name. */
++	static const char *const bbk_exec_services[] = {
++		"Setup", "installd", "com.apple.MobileInstallationHelp",
++		"MobileInstallationHelp", "MobileInstallationHelperService",
++		"com.apple.datamigrator", "datamigrator", "runningboardd",
++		"profiled", "usermanagerd",
++	};
++	static unsigned int bbk_exec_counts[ARRAY_COUNT(bbk_exec_services)];
++	const char *bbk_exec_name = proc_best_name(p);
++	for (size_t i = 0; i < ARRAY_COUNT(bbk_exec_services); i++) {
++		if (strcmp(bbk_exec_name, bbk_exec_services[i]) == 0) {
++			if (os_atomic_load(&bbk_exec_counts[i], relaxed) < 8 &&
++			    os_atomic_inc_orig(&bbk_exec_counts[i], relaxed) < 8) {
++				printf("A2 lifecycle exec pid=%d name=%s\n",
++				    proc_getpid(p), bbk_exec_services[i]);
++			}
++			break;
++		}
++	}
+ 
+ #if CONFIG_SECLUDED_MEMORY
+ 	if (secluded_for_apps &&
+--- a/bsd/kern/kern_exit.c
++++ b/bsd/kern/kern_exit.c
+@@ -1916,6 +1916,29 @@
+ 		    proc_getpid(p), proc_best_name(p), rv, WIFEXITED(rv), WEXITSTATUS(rv), WTERMSIG(rv));
+ 	}
+ 
++	/* Keep the original M175 and exit-reason reporting independent.
++	 * Limit each peer separately so a restart loop cannot hide the others. */
++	static const char *const bbk_exit_services[] = {
++		"lsd", "pkd", "installd", "com.apple.MobileInstallationHelp",
++		"MobileInstallationHelp", "MobileInstallationHelperService",
++		"datamigrator", "runningboardd", "containermanagerd",
++		"containermanagerd_system", "splashboardd", "cfprefsd",
++	};
++	static unsigned int bbk_exit_counts[ARRAY_COUNT(bbk_exit_services)];
++	const char *bbk_exit_name = proc_best_name(p);
++	for (size_t i = 0; i < ARRAY_COUNT(bbk_exit_services); i++) {
++		if (strcmp(bbk_exit_name, bbk_exit_services[i]) == 0) {
++			if (os_atomic_load(&bbk_exit_counts[i], relaxed) < 8 &&
++			    os_atomic_inc_orig(&bbk_exit_counts[i], relaxed) < 8) {
++				printf("A2 lifecycle exit pid=%d name=%s raw=0x%x status=%d signal=%d ns=%u code=0x%llx\n",
++				    proc_getpid(p), bbk_exit_services[i], rv, WEXITSTATUS(rv), WTERMSIG(rv),
++				    PROC_HAS_EXITREASON(p) ? p->p_exit_reason->osr_namespace : 0,
++				    PROC_HAS_EXITREASON(p) ? (unsigned long long)p->p_exit_reason->osr_code : 0ull);
++			}
++			break;
++		}
++	}
++
+ 	if (p->p_crash_behavior != 0 || p == initproc) {
+ 		proc_handle_critical_exit(p, rv);
+ 	}
