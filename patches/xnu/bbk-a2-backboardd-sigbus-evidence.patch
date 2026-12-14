@@ -1,0 +1,36 @@
+--- a/osfmk/arm64/sleh.c
++++ b/osfmk/arm64/sleh.c
+@@ -1718,5 +1718,8 @@
+ 	proc_selfname(bbk_abort_name, (int)sizeof(bbk_abort_name));
+-	if (bbk_abort_pid == 1 || (strcmp(bbk_abort_name, "tccd") == 0 || strcmp(bbk_abort_name, "SpringBoard") == 0 || strcmp(bbk_abort_name, "pkd") == 0 || strcmp(bbk_abort_name, "splashboardd") == 0 ||
+-	    strcmp(bbk_abort_name, "containermanagerd") == 0 || strcmp(bbk_abort_name, "containermanagerd_system") == 0 ||
+-	    strcmp(bbk_abort_name, "cfprefsd") == 0)) {
++	const bool bbk_trace_ui_fault = strcmp(bbk_abort_name, "backboardd") == 0 ||
++	    strcmp(bbk_abort_name, "tccd") == 0 || strcmp(bbk_abort_name, "SpringBoard") == 0 ||
++	    strcmp(bbk_abort_name, "pkd") == 0 || strcmp(bbk_abort_name, "splashboardd") == 0 ||
++	    strcmp(bbk_abort_name, "containermanagerd") == 0 ||
++	    strcmp(bbk_abort_name, "containermanagerd_system") == 0 || strcmp(bbk_abort_name, "cfprefsd") == 0;
++	if (bbk_abort_pid == 1 || bbk_trace_ui_fault) {
+ 		printf("M77 abort: pid=%d name=%s esr=0x%08x far=0x%016llx pc=0x%016llx lr=0x%016llx sp=0x%016llx fp=0x%016llx code=0x%llx\n",
+@@ -1743,5 +1746,3 @@
+ 	/* Use the kernel's bounded user unwinder; keep fault/exception semantics. */
+-	if ((strcmp(bbk_abort_name, "tccd") == 0 || strcmp(bbk_abort_name, "SpringBoard") == 0 || strcmp(bbk_abort_name, "pkd") == 0 || strcmp(bbk_abort_name, "splashboardd") == 0 ||
+-	    strcmp(bbk_abort_name, "containermanagerd") == 0 || strcmp(bbk_abort_name, "containermanagerd_system") == 0 ||
+-	    strcmp(bbk_abort_name, "cfprefsd") == 0)) {
++	if (bbk_trace_ui_fault) {
+ 		vm_map_offset_t queries[2] = { fault_addr, get_saved_state_fp(state) };
+--- a/bsd/uxkern/ux_exception.c
++++ b/bsd/uxkern/ux_exception.c
+@@ -38,2 +38,3 @@
+ #include <mach/exception.h>
++#include <kern/thread.h>
+ #include <mach/kern_return.h>
+@@ -176,2 +177,8 @@
+ 	if (ux_signal != 0) {
++		/* Report the Mach reason after stack-overflow signal selection. */
++		if (ux_signal == SIGBUS && strcmp(proc_best_name(p), "backboardd") == 0) {
++			printf("A2 ux-signal: pid=%d tid=%llu name=backboardd signal=%d exception=%d code=0x%llx subcode=0x%llx\n",
++			    proc_pid(p), (unsigned long long)thread_tid(thread), ux_signal, exception,
++			    (unsigned long long)code, (unsigned long long)subcode);
++		}
+ 		ut->uu_exception = exception;
