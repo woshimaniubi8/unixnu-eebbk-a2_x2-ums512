@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Merge the owner GPU job and two scoped Viva statistics settings into xpc cache.
+"""Merge the owner GPU job and scoped UI renderer settings into xpc cache.
 
 The original boot loader uses this merged cache, not a directory scan of newly
 overlaid daemon plists. Preserve every previous service and all other keys.
@@ -20,6 +20,16 @@ JOB_PATH='/System/Library/LaunchDaemons/'+LABEL+'.plist'
 SPLASH_PATH='/System/Library/LaunchDaemons/com.apple.splashboardd.plist'
 BASELINE_CANONICAL_SHA='ddec952be22294ab86f26cccaf4df2748cf8f0c60e2ab42ef2d3247058d70d8e'
 STATS_ENV='VMG_NO_SHM_STATS'
+# The A2/X2 bring-up has no iOS OpenGLES/EAGL provider and no working CoreImage
+# Metal compiler plugin. Let iconservicesagent select the CPU renderer before
+# its first device lookup instead of entering the unsupported RenderBox path.
+# Keep this as explicit launchd policy on the real system job; a post-launch
+# hook is too late for CoreImage's cached device selection.
+ICON_JOB='/System/Library/LaunchDaemons/com.apple.iconservices.iconservicesagent.plist'
+ICON_ENV={
+    'FORCE_SOFTWARE_RENDERER':'1',
+    'CI_ENABLE_METAL_GPU':'0',
+}
 # Jobs that must be running before LaunchServices seeds its database:
 # launchd otherwise only spawns them on demand, and the on-demand lookup
 # path never reaches them on this port.
@@ -107,6 +117,18 @@ def validate(config,require_job):
             raise ValueError('Unexpected Viva statistics environment policy')
         if 'EnvironmentVariables' in target and not env:
             del target['EnvironmentVariables']
+    icon = old['LaunchDaemons'].get(ICON_JOB)
+    if not isinstance(icon, dict):
+        raise ValueError('Original iconservicesagent launchd job is missing')
+    icon_env = icon.get('EnvironmentVariables', {})
+    if not isinstance(icon_env, dict):
+        raise ValueError('iconservicesagent environment policy is malformed')
+    for key, value in ICON_ENV.items():
+        observed = icon_env.pop(key, None)
+        if observed not in (None, value) or (require_job and observed != value):
+            raise ValueError('Unexpected iconservicesagent renderer policy')
+    # Keep the stock empty EnvironmentVariables dictionary: it is part of
+    # the canonical OS cache and must remain byte-for-byte represented.
     lsd = old['LaunchDaemons'].get(LSD_JOB)
     if not isinstance(lsd, dict):
         raise ValueError('Original lsd launchd job is missing')
@@ -184,6 +206,10 @@ def prepare(path, remove_job=False):
         # Viva's own opt-out prevents its optional Manager statistics page
         # from calling umask(0) inside Apple's restricted UI services.
         desired['LaunchDaemons'][target].setdefault('EnvironmentVariables',{})[STATS_ENV]='1'
+    icon = desired['LaunchDaemons'].get(ICON_JOB)
+    if not isinstance(icon, dict):
+        raise ValueError('iconservicesagent launchd job is missing')
+    icon.setdefault('EnvironmentVariables',{}).update(ICON_ENV)
     if desired==config:
         verified_cache(before,not remove_job);return dict(already_configured=True,sha256=hashlib.sha256(raw).hexdigest())
     config=desired

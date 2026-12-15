@@ -40,6 +40,7 @@
 #include <IOKit/IOBSD.h>
 #include <IOKit/IODeviceMemory.h>
 #include <IOKit/IOLib.h>
+#include <IOKit/IOLocks.h>
 #include <IOKit/storage/IOBlockStorageDevice.h>
 #include <IOKit/storage/IOStorageDeviceCharacteristics.h>
 #include <libkern/c++/OSData.h>
@@ -149,13 +150,24 @@ bool containsText(const char *text, const char *needle)
 // controller interrupt, so one global lock around each command keeps the two
 // instances from interleaving register accesses; each instance owns its own
 // descriptor and transfer buffers, so the data itself is never shared.
+//
+// These are kernel-startup locks rather than lazily allocated IOLocks.  A lazy
+// first-use pointer is racy when the OS and SystemOS instances start together:
+// two CPUs can allocate different mutexes and then access the same registers
+// without mutual exclusion.
+LCK_GRP_DECLARE(bbk_sdhci_controller_grp, "bbk_sdhci_controller");
+LCK_MTX_DECLARE(bbk_sdhci_controller_lock, &bbk_sdhci_controller_grp);
+LCK_GRP_DECLARE(bbk_sdhci_manifest_grp, "bbk_sdhci_manifest");
+LCK_MTX_DECLARE(bbk_sdhci_manifest_lock, &bbk_sdhci_manifest_grp);
+
 IOLock *controllerLock()
 {
-    static IOLock *lock = nullptr;
-    if (!lock) {
-        lock = IOLockAlloc();
-    }
-    return lock;
+    return &bbk_sdhci_controller_lock;
+}
+
+IOLock *manifestLock()
+{
+    return &bbk_sdhci_manifest_lock;
 }
 
 } // namespace
@@ -850,19 +862,17 @@ bool NativeSdhciBlock::readBlocks(uint64_t lba, uint32_t blocks)
     // caps the eMMC at a fraction of its bandwidth and makes every read wait.
     {
         static bool widthTried = false;
+        IOLock *lock = controllerLock();
+        IOLockLock(lock);
         if (!widthTried) {
             widthTried = true;
             unsigned width = 0;
             PE_parse_boot_argn("bbk-emmc-bus", &width, sizeof(width));
             if (width == 4 || width == 8) {
-                IOLock *lock = controllerLock();
-                if (lock) {
-                    IOLockLock(lock);
-                    switchBusWidthLocked(width);
-                    IOLockUnlock(lock);
-                }
+                switchBusWidthLocked(width);
             }
         }
+        IOLockUnlock(lock);
     }
     cmdSectorIndex += blocks;
     if (!dataCommand(18, lba, blocks)) {
@@ -1182,6 +1192,8 @@ bool NativeSdhciBlock::readRootLayout()
         native_sdhci_window_blocks = blocks;
         IOLog("NativeSdhciBlock: window %s offset=0x%llx size=%llu blocks=0x%llx -> base_lba=0x%llx\n",
               windowName, offset, size, blocks, partitionFirstLba);
+        IOLock *manifest = manifestLock();
+        IOLockLock(manifest);
         for (unsigned slot = 0; slot < 2; ++slot) {
             if (!gBbkWindowManifests[slot].valid || strcmp(gBbkWindowManifests[slot].name, windowName) == 0) {
                 strlcpy(gBbkWindowManifests[slot].name, windowName,
@@ -1191,6 +1203,7 @@ bool NativeSdhciBlock::readRootLayout()
                 break;
             }
         }
+        IOLockUnlock(manifest);
         return true;
     }
     IOLog("NativeSdhciBlock: SHNGROOT has no %s window\n", windowName);
@@ -1396,7 +1409,7 @@ IOReturn NativeSdhciBlock::doAsyncReadWrite(IOMemoryDescriptor *buffer, UInt64 b
     // progress and completes.  Small requests stay silent.
     static uint32_t s_traceBudget = 6000;
     const bool trace = gBbkSdhciVerbose && (count >= 64) && (s_traceBudget > 0);
-    const uint32_t reqId = ++g_reqSeq;
+    const uint32_t reqId = __atomic_add_fetch(&g_reqSeq, 1, __ATOMIC_RELAXED);
     uint64_t nextProgress = 0;
     if (trace) {
         s_traceBudget--;
@@ -1545,6 +1558,8 @@ extern "C" int native_verified_block_manifest_sha384(dev_t device, const char *u
         return 0;
     }
     const char *window = (strcmp(uuid, kSystemOsUuid) == 0) ? "SystemOS" : "OS";
+    IOLock *manifest = manifestLock();
+    IOLockLock(manifest);
     for (unsigned slot = 0; slot < 2; ++slot) {
         if (!gBbkWindowManifests[slot].valid || strcmp(gBbkWindowManifests[slot].name, window) != 0) {
             continue;
@@ -1553,8 +1568,10 @@ extern "C" int native_verified_block_manifest_sha384(dev_t device, const char *u
         SHA384_Init(&context);
         SHA384_Update(&context, gBbkWindowManifests[slot].bytes, sizeof(gBbkWindowManifests[slot].bytes));
         SHA384_Final(digest, &context);
+        IOLockUnlock(manifest);
         return 1;
     }
+    IOLockUnlock(manifest);
     return 0;
 }
 

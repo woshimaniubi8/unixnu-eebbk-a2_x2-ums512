@@ -27,6 +27,9 @@ with tempfile.TemporaryDirectory() as temporary:
     assert entry['LimitLoadToSessionType']=='System'
     for path in m.STATS_JOBS:
         assert config['LaunchDaemons'][path]['EnvironmentVariables'][m.STATS_ENV]=='1'
+    icon=config['LaunchDaemons'][m.ICON_JOB]
+    assert icon['ProgramArguments']==['/System/Library/CoreServices/iconservicesagent']
+    assert icon['EnvironmentVariables']==m.ICON_ENV
     assert config['LaunchDaemons'][m.STATS_JOBS[1]]['EnvironmentVariables']['CA_ASSERT_MAIN_THREAD_TRANSACTIONS']=='1'
 
     usermanagerd=config['LaunchDaemons'][m.USERMANAGERD_JOB]
