@@ -110,6 +110,51 @@ def decode(data):
     if at!=len(data):raise ValueError('Trailing addon bytes')
     return files
 
+def validate_launchd_programs(files):
+    """Every addon daemon must launch an executable in the same addon."""
+    records={name:(mode,data) for name,mode,data in files}
+    if len(records)!=len(files):raise ValueError('Duplicate addon path')
+    for name,_mode,data in files:
+        if not name.startswith('daemons/') or not name.endswith('.plist'):continue
+        job=plistlib.loads(data)
+        arguments=job.get('ProgramArguments')
+        program=job.get('Program') or (arguments[0] if isinstance(arguments,list) and arguments else None)
+        if not isinstance(program,str):raise ValueError('Addon daemon has no executable: '+name)
+        if program.startswith('/private/var/ngpu/'):
+            relative=program.removeprefix('/private/var/ngpu/')
+        elif program.startswith('/System/Library/Extensions/'):
+            relative='addons/'+program.removeprefix('/System/Library/Extensions/')
+        else:raise ValueError('Addon daemon executable is outside the addon: '+program)
+        mode,payload=records.get(relative,(None,None))
+        if mode!=0o755 or not payload:
+            raise ValueError('Addon daemon executable is missing or not executable: '+program)
+
+def probe_files(probe,metallib,*,cached_job=None,with_viva_probe=False,legacy_alias=False):
+    files=[]
+    if cached_job is not None:
+        files=[('addons/native-metal-probe',0o755,probe),
+               ('addons/native-metal-probe.metallib',0o644,metallib),
+               ('daemons/org.unixnu.bbk.mali-metal.plist',0o644,plistlib.dumps(cached_job,sort_keys=True))]
+    elif with_viva_probe:
+        files=[('addons/native-metal-probe',0o755,probe),
+               ('addons/native-metal-probe.metallib',0o644,metallib)]
+        if legacy_alias:
+            # A selected prebuilt M220 kernel still names this older path.
+            files.append(('addons/mali-user-probe',0o755,probe))
+        job={
+            'Label':'org.unixnu.bbk.metal-probe',
+            'ProgramArguments':['/System/Library/Extensions/native-metal-probe','/System/Library/Extensions/VivaMTLDriver.bundle','/System/Library/Extensions/native-metal-probe.metallib'],
+            'RunAtLoad':True,
+            'LaunchOnlyOnce':True,
+            'KeepAlive':False,
+            'LimitLoadToSessionType':'System',
+            'StandardOutPath':'/dev/console',
+            'StandardErrorPath':'/dev/console',
+        }
+        files.append(('daemons/org.unixnu.bbk.metal-probe.plist',0o644,plistlib.dumps(job,sort_keys=True)))
+    validate_launchd_programs(files)
+    return files
+
 def addon_adt(data,core):
     """Change exactly one property, preserving the qualified tree's raw nodes."""
     sys.path.insert(0,str(core/'scripts'))
@@ -159,7 +204,7 @@ def main():
     p.add_argument('--source-commit',required=True);p.add_argument('--core',type=Path,required=True)
     p.add_argument('--adt',type=Path,required=True)
     p.add_argument('--kernel',type=Path,required=True)
-    p.add_argument('--without-launchd-job',action='store_true',help='skip the cached owner Metal job; the kernel stage spawns the probe')
+    p.add_argument('--without-launchd-job',action='store_true',help='require a kernel without the cached owner Metal job')
     p.add_argument('--with-viva-probe',action='store_true',help='ship and launch the owned Metal frontend test from Extensions')
     p.add_argument('--probe-binary',type=Path,default=None,help='override the probe binary shipped as native-metal-probe')
     a=p.parse_args();a.output.mkdir(parents=True,exist_ok=True)
@@ -193,40 +238,17 @@ def main():
     for path in sorted(bundle.rglob('*')):
         if path.is_dir():continue
         files.append(('addons/VivaMTLDriver.bundle/'+path.relative_to(bundle).as_posix(),0o755 if path.name=='VivaMTLDriver' else 0o644,read(path)))
-    if not a.without_launchd_job:
-        # Match the existing diagnostic write tracer by basename, without altering
-        # the signed binary, its identifier, service class, or client permissions.
-        # This readonly bind view pins the APFS source before phase-2 covers /var
-        # with tmpfs. Execute the trusted file, not the later tmpfs template copy.
-        files.append(('addons/mali-user-probe',0o755,probe))
-        files.append(('addons/native-metal-probe.metallib',0o644,read(out/'tests/native-metal-probe.metallib')))
-    elif a.with_viva_probe:
-        # Diagnostic: run the owned Metal frontend test from the Extensions
-        # union mount and print its verdict on the serial console.
-        files.append(('addons/native-metal-probe',0o755,probe))
-        if a.probe_binary is not None:
-            # The prebuilt M220 kernel cache still names the older path.
-            files.append(('addons/mali-user-probe',0o755,probe))
-        files.append(('addons/native-metal-probe.metallib',0o644,read(out/'tests/native-metal-probe.metallib')))
-        job_plist={
-            'Label':'org.unixnu.bbk.metal-probe',
-            'ProgramArguments':['/System/Library/Extensions/native-metal-probe','/System/Library/Extensions/VivaMTLDriver.bundle','/System/Library/Extensions/native-metal-probe.metallib'],
-            'RunAtLoad':True,
-            'LaunchOnlyOnce':True,
-            'KeepAlive':False,
-            'LimitLoadToSessionType':'System',
-            'StandardOutPath':'/dev/console',
-            'StandardErrorPath':'/dev/console',
-        }
-        files.append(('daemons/org.unixnu.bbk.metal-probe.plist',0o644,plistlib.dumps(job_plist,sort_keys=True)))
-    raw_cache=b''
-    if not a.without_launchd_job:
-        cache=module('owner_metal_cache',ROOT/'scripts/prepare-mali-metal-launchd.py')
-        packed_cache,raw_cache,_=cache.verified_cache((ROOT/'patches/xnu/bbk-a2-splashboard-prewarm.patch').read_text())
-        if packed_cache not in a.kernel.read_bytes():
-            raise ValueError('Kernel does not contain the merged owner Metal launchd job')
-        job=cache.job()
-        files.append(('daemons/org.unixnu.bbk.mali-metal.plist',0o644,plistlib.dumps(job,sort_keys=True)))
+    cache=module('owner_metal_cache',ROOT/'scripts/prepare-mali-metal-launchd.py')
+    packed_cache,raw_cache,_=cache.verified_cache(
+        (ROOT/'patches/xnu/bbk-a2-splashboard-prewarm.patch').read_text(),
+        require_job=not a.without_launchd_job)
+    if packed_cache not in a.kernel.read_bytes():
+        raise ValueError('Kernel launchd cache does not match the selected probe publication mode')
+    files+=probe_files(
+        probe,read(out/'tests/native-metal-probe.metallib') if include_probe else b'',
+        cached_job=cache.job() if not a.without_launchd_job else None,
+        with_viva_probe=a.with_viva_probe,legacy_alias=a.probe_binary is not None)
+    validate_launchd_programs(files)
     upstream_packer=module('ngpu_packer',a.core/'scripts/make-gpu-addon.py')
     addon=encode(files,upstream_packer.pad)
     if decode(addon)!=files:raise ValueError('Addon roundtrip mismatch')

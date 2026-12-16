@@ -95,6 +95,9 @@ jobs:
         with:
           path: device
 
+      - name: Check native SDHCI command invariants
+        run: python3 device/drivers/SdhciBlock/test_storage_invariants.py
+
       - name: Clone UniXNU core
         run: |
           set -eux
@@ -138,6 +141,7 @@ jobs:
           # ArmCpu keeps the commit this board was validated against.
           git clone -q https://github.com/UniXNU/ArmCpu.git UniXNU/drivers/ArmCpu
           git -C UniXNU/drivers/ArmCpu checkout -q 9066b53bbc82e92a98ec44a11dd50fd13eaf1a1b
+          git -C UniXNU/drivers/ArmCpu apply "$GITHUB_WORKSPACE/device/patches/unixnu/armcpu-darwin-asm.patch"
           FALLBACKS="$FALLBACKS drivers/ArmCpu"
           git -C UniXNU add $FALLBACKS
           git -C UniXNU -c user.name=ci -c user.email=ci@localhost commit -q -m "ci: pin submodules whose recorded commits are gone"
@@ -323,6 +327,8 @@ jobs:
           python3 device/scripts/tests/test-a2-firstboot.py
           CXX=clang++ python3 device/scripts/tests/test-a2-cadence.py
           python3 device/scripts/test-mali-metal-launchd.py
+          python3 device/scripts/prepare-mali-metal-launchd.py --remove-job \
+            --report device/build/mali-user-probe/launchd-cache.json
           python3 device/scripts/prepare-mali-probe-boot.py \
             --probe device/build/mali-user-probe/mali-user-probe \
             --output device/patches/xnu/bbk-a2-mali-user-stage.patch \
@@ -525,6 +531,7 @@ jobs:
           set -euxo pipefail
           KERNEL=$(ls out/*/*/*/kernel/kernel.macho | head -n 1)
           test -f "$KERNEL"
+          python3 "$GITHUB_WORKSPACE/device/scripts/check-armcpu-darwin-asm.py" "$KERNEL"
           python3 "$GITHUB_WORKSPACE/device/scripts/check-sdhci-bindings.py" "$KERNEL" \
             "$GITHUB_WORKSPACE/device/drivers/SdhciBlock/storage-bindings.json"
 

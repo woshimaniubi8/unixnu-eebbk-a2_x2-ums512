@@ -20,11 +20,8 @@ JOB_PATH='/System/Library/LaunchDaemons/'+LABEL+'.plist'
 SPLASH_PATH='/System/Library/LaunchDaemons/com.apple.splashboardd.plist'
 BASELINE_CANONICAL_SHA='ddec952be22294ab86f26cccaf4df2748cf8f0c60e2ab42ef2d3247058d70d8e'
 STATS_ENV='VMG_NO_SHM_STATS'
-# The A2/X2 bring-up has no iOS OpenGLES/EAGL provider and no working CoreImage
-# Metal compiler plugin. Let iconservicesagent select the CPU renderer before
-# its first device lookup instead of entering the unsupported RenderBox path.
-# Keep this as explicit launchd policy on the real system job; a post-launch
-# hook is too late for CoreImage's cached device selection.
+# Legacy override values are recognized only so older generated candidates
+# can be normalized back to the stock iconservicesagent launchd policy.
 ICON_JOB='/System/Library/LaunchDaemons/com.apple.iconservices.iconservicesagent.plist'
 ICON_ENV={
     'FORCE_SOFTWARE_RENDERER':'1',
@@ -94,8 +91,9 @@ def validate(config,require_job):
     old=copy.deepcopy(config)
     entry=old['LaunchDaemons'].pop(JOB_PATH,None)
     old['LaunchDaemons'].pop(SPLASH_PATH,None)
-    if require_job and entry!=job():raise ValueError('Owner Metal job differs or is absent')
-    if require_job and entry is not None and entry!=job():raise ValueError('Conflicting owner label')
+    if require_job is True and entry!=job():raise ValueError('Owner Metal job differs or is absent')
+    if require_job is False and entry is not None:raise ValueError('Owner Metal job requires a packaged probe')
+    if entry is not None and entry!=job():raise ValueError('Conflicting owner label')
     container = old['LaunchDaemons'].get(CONTAINER_JOB)
     if isinstance(container, dict):
         args = container.get('ProgramArguments') or []
@@ -125,10 +123,8 @@ def validate(config,require_job):
         raise ValueError('iconservicesagent environment policy is malformed')
     for key, value in ICON_ENV.items():
         observed = icon_env.pop(key, None)
-        if observed not in (None, value) or (require_job and observed != value):
+        if observed not in (None, value) or (require_job and observed is not None):
             raise ValueError('Unexpected iconservicesagent renderer policy')
-    # Keep the stock empty EnvironmentVariables dictionary: it is part of
-    # the canonical OS cache and must remain byte-for-byte represented.
     lsd = old['LaunchDaemons'].get(LSD_JOB)
     if not isinstance(lsd, dict):
         raise ValueError('Original lsd launchd job is missing')
@@ -180,12 +176,13 @@ def c_array(name,data,fixed=False):
 def prepare(path, remove_job=False):
     before=path.read_text();raw=zlib.decompress(array(before,'packed'))
     if hashlib.sha256(raw).digest()!=array(before,'modified_sha'):raise ValueError('Previous cache pin mismatch')
-    config=plistlib.loads(raw);baseline=validate(config,False)
+    # Existing candidates may contain the exact probe job. Only normalization
+    # accepts either state; final validation requires the requested state.
+    config=plistlib.loads(raw);baseline=validate(config,None)
     desired=copy.deepcopy(config)
     desired['LaunchDaemons'].pop(SPLASH_PATH,None)
     if remove_job:
-        # The kernel stage spawns the owner probe before launchd; a cached job
-        # for the same tmpfs path only adds an EPERM from MACF.
+        # A kernel without the Metal addon has no executable for this job.
         desired['LaunchDaemons'].pop(JOB_PATH,None)
     else:
         desired['LaunchDaemons'][JOB_PATH]=job()
@@ -209,7 +206,11 @@ def prepare(path, remove_job=False):
     icon = desired['LaunchDaemons'].get(ICON_JOB)
     if not isinstance(icon, dict):
         raise ValueError('iconservicesagent launchd job is missing')
-    icon.setdefault('EnvironmentVariables',{}).update(ICON_ENV)
+    icon_env = icon.get('EnvironmentVariables', {})
+    if not isinstance(icon_env, dict):
+        raise ValueError('iconservicesagent environment policy is malformed')
+    for key in ICON_ENV:
+        icon_env.pop(key, None)
     if desired==config:
         verified_cache(before,not remove_job);return dict(already_configured=True,sha256=hashlib.sha256(raw).hexdigest())
     config=desired
@@ -239,7 +240,7 @@ if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--patch',type=Path,default=ROOT/'patches/xnu/bbk-a2-splashboard-prewarm.patch')
     p.add_argument('--report',type=Path,required=True)
-    p.add_argument('--remove-job',action='store_true',help='drop the cached owner Metal job; the kernel stage spawns the probe')
+    p.add_argument('--remove-job',action='store_true',help='drop the cached owner Metal job when no matching addon probe is shipped')
     a=p.parse_args();record=prepare(a.patch,a.remove_job);a.report.write_text(json.dumps(record,indent=2)+'\n');print(json.dumps(record,indent=2))
 
 

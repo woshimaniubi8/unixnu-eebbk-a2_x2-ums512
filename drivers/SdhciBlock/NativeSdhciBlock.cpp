@@ -203,6 +203,10 @@ constexpr uint32_t kIntDmaInterrupt    = 1U << 3;
 constexpr uint32_t kIntError           = 1U << 15;
 constexpr uint32_t kIntCommandComplete = 1U << 0;
 constexpr uint32_t kIntTransferComplete = 1U << 1;
+constexpr uint32_t kR1SwitchError      = 1U << 7;
+
+constexpr uint32_t kExtCsdFlushCache   = 32;
+constexpr uint32_t kExtCsdCacheCtrl    = 33;
 
 constexpr uint32_t kBlockBytes         = 512;
 constexpr uint32_t kMaxReadBlocks      = kBbkAdmaMaximumBlocks;
@@ -295,17 +299,29 @@ public:
         *value = false;
         return kIOReturnSuccess;
     }
-    IOReturn doSynchronizeCache() override { return online ? kIOReturnSuccess : kIOReturnNotReady; }
+    IOReturn doSynchronizeCache() override
+    {
+        if (!online) return kIOReturnNotReady;
+        return storeFlush() ? kIOReturnSuccess : kIOReturnIOError;
+    }
     IOReturn doSynchronize(UInt64, UInt64, IOOptionBits) override
     {
-        return online ? kIOReturnSuccess : kIOReturnNotReady;
+        if (!online) return kIOReturnNotReady;
+        return storeFlush() ? kIOReturnSuccess : kIOReturnIOError;
     }
     IOReturn getWriteCacheState(bool *value) override
     {
-        *value = false;
+        if (!value) return kIOReturnBadArgument;
+        if (!online || !extCsdRead) return kIOReturnNotReady;
+        *value = (extCsdCacheCtrl & 1U) != 0;
         return kIOReturnSuccess;
     }
-    IOReturn setWriteCacheState(bool) override { return kIOReturnUnsupported; }
+    IOReturn setWriteCacheState(bool value) override
+    {
+        if (!online || !extCsdRead) return kIOReturnNotReady;
+        return value == ((extCsdCacheCtrl & 1U) != 0)
+            ? kIOReturnSuccess : kIOReturnUnsupported;
+    }
     IOReturn doAsyncReadWrite(IOMemoryDescriptor *buffer, UInt64 block, UInt64 count,
                               IOStorageAttributes *attributes,
                               IOStorageCompletion *completion) override;
@@ -335,6 +351,8 @@ private:
     uint64_t userdataBlocks = 0;       // sectors of the userdata partition
     bool windowPublished = false;      // publishing the SHNGROOT OS window
     bool online = false;
+    bool extCsdRead = false;
+    uint8_t extCsdCacheCtrl = 0;
     bool transferWrite = false;   // next data command moves data card<-host
     bool ownsDevice = false;
     uint32_t lastStatus = 0;
@@ -393,7 +411,6 @@ private:
     bool waitCommandIdle(uint32_t milliseconds);
     bool dataCommand(uint32_t commandIndex, uint64_t argument, uint32_t blocks = 1);
     bool setBlockCountLocked(uint32_t blocks);
-    bool switchBusWidthLocked(uint32_t width);
     bool dataCommandLocked(uint32_t commandIndex, uint64_t argument, uint32_t blocks);
     bool readSector(uint64_t emmcLba);
     bool writeBlocks(uint64_t emmcLba, uint32_t blocks);
@@ -622,38 +639,6 @@ bool NativeSdhciBlock::dataCommand(uint32_t commandIndex, uint64_t argument, uin
     return ok;
 }
 
-bool NativeSdhciBlock::switchBusWidthLocked(uint32_t width)
-{
-    if (!waitCommandIdle(2000)) return false;
-    const uint32_t value = (width == 8) ? 2u : 1u;
-    write32(kNormalIntSignal, 0);
-    write32(kNormalIntEnable, 0xFFFFFFFFU);
-    write32(kNormalIntStatus, 0xFFFFFFFFU);
-    // MMC SWITCH (CMD6): access=3 write byte, index=183 BUS_WIDTH.
-    write32(kArgument, (3U << 24) | (183U << 16) | (value << 8));
-    write32(kTransferMode, (6U << 24) | (kCommandDataPresent & ~0x00200000U));
-    bool finished = false;
-    uint32_t status = 0;
-    for (uint32_t spin = 0; spin < 20000; ++spin) {
-        status = read32(kNormalIntStatus);
-        if (status & (kIntError | kIntCommandComplete)) { finished = true; break; }
-        IODelay(10);
-    }
-    write32(kNormalIntStatus, 0xFFFFFFFFU);
-    write32(kNormalIntEnable, 0);
-    if (!finished || (status & kIntError)) {
-        IOLog("NativeSdhciBlock: bus width %u switch failed status=0x%08x\n", width, status);
-        return false;
-    }
-    if (width == 8) {
-        write16(kHostControl2, static_cast<uint16_t>(read16(kHostControl2) | 0x0020U));
-    } else {
-        write8(kHostControl1, static_cast<uint8_t>(read8(kHostControl1) | 0x02U));
-    }
-    IOLog("NativeSdhciBlock: bus width set to %u-bit\n", width);
-    return true;
-}
-
 bool NativeSdhciBlock::setBlockCountLocked(uint32_t blocks)
 {
     if (!blocks || blocks > kMaxReadBlocks || !waitCommandIdle(2000)) return false;
@@ -858,22 +843,8 @@ bool NativeSdhciBlock::readBlocks(uint64_t lba, uint32_t blocks)
 {
     const uint64_t bbkStart = mach_absolute_time();
     if (blocks == 1) return readSector(lba);
-    // Opt-in bus width switch: the host runs 1-bit after the bootloader, which
-    // caps the eMMC at a fraction of its bandwidth and makes every read wait.
-    {
-        static bool widthTried = false;
-        IOLock *lock = controllerLock();
-        IOLockLock(lock);
-        if (!widthTried) {
-            widthTried = true;
-            unsigned width = 0;
-            PE_parse_boot_argn("bbk-emmc-bus", &width, sizeof(width));
-            if (width == 4 || width == 8) {
-                switchBusWidthLocked(width);
-            }
-        }
-        IOLockUnlock(lock);
-    }
+    // Preserve the controller's bootloader-established bus-width and timing;
+    // this driver has no qualified card/host switching transaction.
     cmdSectorIndex += blocks;
     if (!dataCommand(18, lba, blocks)) {
         __atomic_fetch_add(&native_sdhci_read_failures, 1, __ATOMIC_RELAXED);
@@ -920,14 +891,18 @@ bool NativeSdhciBlock::commandNoData(uint32_t commandIndex, uint64_t argument)
             IODelay(10);
         }
         const uint32_t response = read32(kResponse);
+        // Command completion precedes the R1b busy phase.  Keep the status
+        // latched until DAT0 clears so a busy-phase timeout is not discarded.
+        const bool idle = (status & kIntCommandComplete) && !(status & kIntError) &&
+            !(response & (0xFFF9A000U | kR1SwitchError)) && waitCommandIdle(4000);
+        const uint32_t finalStatus = read32(kNormalIntStatus);
+        const uint16_t error = read16(kErrorIntStatus);
         write32(kNormalIntStatus, 0xFFFFFFFFU);
         write32(kNormalIntEnable, 0);
-        // The card may hold DAT0 busy (cache flush); wait for the line to clear.
-        ok = (status & kIntCommandComplete) && !(status & kIntError) &&
-             !(response & 0xFFF9A000U) && waitCommandIdle(4000);
+        ok = idle && !(finalStatus & kIntError);
         if (!ok) {
             IOLog("NativeSdhciBlock: cmd%u no-data failed status=0x%08x err=0x%04x resp=0x%08x ps=0x%08x\n",
-                  commandIndex, status, static_cast<unsigned>(read16(kErrorIntStatus)),
+                  commandIndex, finalStatus, static_cast<unsigned>(error),
                   response, read32(kPresentState));
         }
     }
@@ -960,10 +935,15 @@ bool NativeSdhciBlock::storeWrite(uint64_t lba, uint32_t blocks, const void *sou
 
 bool NativeSdhciBlock::storeFlush()
 {
-    if (!online) return false;
-    if (native_sdhci_ext_csd_cache == 0) return true;
-    // MMC SWITCH: access=3 (write byte), index 247 FLUSH_CACHE, value 1.
-    return commandNoData(6, (3ULL << 24) | (247ULL << 16) | (1ULL << 8));
+    if (!online || !gate || !extCsdRead) return false;
+    IOLockLock(gate);
+    const bool ok = online &&
+        (((extCsdCacheCtrl & 1U) == 0) ||
+         // MMC SWITCH: access=3 (write byte), EXT_CSD_FLUSH_CACHE (32), value 1.
+         commandNoData(6, (3ULL << 24) | (static_cast<uint64_t>(kExtCsdFlushCache) << 16) |
+                              (1ULL << 8)));
+    IOLockUnlock(gate);
+    return ok;
 }
 
 bool NativeSdhciBlock::verifyMultiBlock()
@@ -994,16 +974,16 @@ bool NativeSdhciBlock::readExtCsd()
     uint32_t sectors = 0;
     memcpy(&sectors, data + 212, sizeof(sectors));
     native_sdhci_ext_csd_sectors = sectors;
-    // EXT_CSD[33] CACHE_CTRL (0 off, 1 on): the store flush is only needed
-    // when the card write cache is enabled.
-    native_sdhci_ext_csd_cache = data[33];
-    if (sectors != 0 && sectors != 0xFFFFFFFFU) {
-        native_sdhci_ext_csd_ok = 1;
-    }
+    // Record the card's write-cache state per host instance.  The OS and
+    // SystemOS devices each probe this shared card independently.
+    extCsdCacheCtrl = data[kExtCsdCacheCtrl];
+    native_sdhci_ext_csd_cache = extCsdCacheCtrl;
+    extCsdRead = sectors != 0 && sectors != 0xFFFFFFFFU;
+    if (extCsdRead) native_sdhci_ext_csd_ok = 1;
     IOLog("NativeSdhciBlock: EXT_CSD rev=0x%02x sec_count=0x%x (%llu MiB)\n",
           static_cast<unsigned>(data[192]), sectors,
           (static_cast<uint64_t>(sectors) * kBlockBytes) >> 20);
-    return native_sdhci_ext_csd_ok != 0;
+    return extCsdRead;
 }
 
 bool NativeSdhciBlock::readGptHeader()

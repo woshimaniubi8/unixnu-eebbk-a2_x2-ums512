@@ -50,6 +50,9 @@ extern "C" IOService *sprd_mali_service_create(uint32_t factorySupplyMicrovolts)
 extern "C" IOReturn sprd_mali_owned_write_test(volatile uint8_t *,volatile uint8_t *,volatile uint8_t *,volatile uint8_t *,bool *);
 extern "C" const uint8_t sprd_wcn_firmware_start[];
 extern "C" const uint8_t sprd_wcn_firmware_end[];
+extern "C" volatile uint32_t armcpu_smp_step[8], armcpu_smp_seen_mpidr[8], armcpu_smp_fail[8];
+extern "C" volatile int32_t armcpu_smp_psci_rc[8];
+extern "C" volatile uint32_t armcpu_core_timer[8], armcpu_core_sgi[8];
 using namespace SprdBus;
 namespace {
 constexpr FuelOcvPoint kFactoryOcvCapacity[]={{4386000,100},{4329000,95},{4274000,90},{4217000,85},{4160000,80},{4106000,75},{4055000,70},{4008000,65},{3964000,60},{3905000,55},{3866000,50},{3840000,45},{3818000,40},{3800000,35},{3784000,30},{3766000,25},{3744000,20},{3719000,15},{3690000,10},{3679000,5},{3460000,0}};
@@ -853,6 +856,11 @@ void NativeSprdPlatform::poll() {
     // Print remembered probe results after the early console transition too.
     // This records observed IDs; it does not reinitialize or reset devices.
     if(!(ticks%1000) && (ticks<6000 || !(ticks%6000))) {
+        for(unsigned cpu=0;cpu<4;cpu++) {
+            IOLog("A2 smp: cpu=%u step=%u psci=%d fail=%u mpidr=0x%x timer=%u sgi=%u\n",
+                cpu,armcpu_smp_step[cpu],armcpu_smp_psci_rc[cpu],armcpu_smp_fail[cpu],
+                armcpu_smp_seen_mpidr[cpu],armcpu_core_timer[cpu],armcpu_core_sgi[cpu]);
+        }
         IOLog("M102 platform: tick=%u pmic=%04x/%04x goodix=%d config=%d id=%02x%02x%02x%02x kind=%u size=%ux%u fts=%d/%d/%d id=%02x/%02x/%02x charger=%d/%02x\n",
             ticks,chipLo,chipHi,goodixResult,goodixConfigResult,goodixId[0],goodixId[1],goodixId[2],goodixId[3],touchKind,touchW,touchH,
             ftsResult[0],ftsResult[1],ftsResult[2],ftsId[0],ftsId[1],ftsId[2],chargerResult,chargerId);

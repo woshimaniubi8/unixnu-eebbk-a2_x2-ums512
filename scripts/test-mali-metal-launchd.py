@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the cached Metal probe job and preserve all 561 prior services."""
+"""Check Metal probe publication and preserve the prior system services."""
 import copy
 import importlib.util
 from pathlib import Path
@@ -8,6 +8,8 @@ import tempfile
 root=Path(__file__).resolve().parents[1]
 s=importlib.util.spec_from_file_location('metal_cache',root/'scripts/prepare-mali-metal-launchd.py')
 m=importlib.util.module_from_spec(s);s.loader.exec_module(m)
+s=importlib.util.spec_from_file_location('metal_addon',root/'scripts/make-mali-metal-addon.py')
+addon=importlib.util.module_from_spec(s);s.loader.exec_module(addon)
 patch=root/'patches/xnu/bbk-a2-splashboard-prewarm.patch'
 original=patch.read_bytes()
 with tempfile.TemporaryDirectory() as temporary:
@@ -28,8 +30,7 @@ with tempfile.TemporaryDirectory() as temporary:
     for path in m.STATS_JOBS:
         assert config['LaunchDaemons'][path]['EnvironmentVariables'][m.STATS_ENV]=='1'
     icon=config['LaunchDaemons'][m.ICON_JOB]
-    assert icon['ProgramArguments']==['/System/Library/CoreServices/iconservicesagent']
-    assert icon['EnvironmentVariables']==m.ICON_ENV
+    assert not any(key in icon.get('EnvironmentVariables', {}) for key in m.ICON_ENV)
     assert config['LaunchDaemons'][m.STATS_JOBS[1]]['EnvironmentVariables']['CA_ASSERT_MAIN_THREAD_TRANSACTIONS']=='1'
 
     usermanagerd=config['LaunchDaemons'][m.USERMANAGERD_JOB]
@@ -62,6 +63,37 @@ with tempfile.TemporaryDirectory() as temporary:
             {'DYLD_INSERT_LIBRARIES':'/tmp/other.dylib'}),
         'An arbitrary lsd library injection was accepted')
 
+    # Normal kernel builds ship no Metal addon. The removal path must be
+    # idempotent and reject a cache that still contains its absent probe job.
+    try:m.validate(config,False)
+    except ValueError:pass
+    else:raise AssertionError('A job was accepted without its addon probe')
+    m.prepare(candidate,remove_job=True)
+    assert m.prepare(candidate,remove_job=True)['already_configured'] is True
+    _packed,_raw,no_probe=m.verified_cache(candidate.read_text(),False)
+    assert m.JOB_PATH not in no_probe['LaunchDaemons']
+    assert len(no_probe['LaunchDaemons'])==560
+    try:m.validate(no_probe,True)
+    except ValueError:pass
+    else:raise AssertionError('A missing requested probe job was accepted')
+
+# Check the actual plist against packaged records, including the mismatch that
+# let older candidates launch native-metal-probe while shipping mali-user-probe.
+for options in ({'cached_job':m.job()}, {'with_viva_probe':True}):
+    files=addon.probe_files(b'signed-probe',b'shader',**options)
+    encoded=addon.encode(files,lambda b:b+bytes(-len(b)%8))
+    records=addon.decode(encoded)
+    addon.validate_launchd_programs(records)
+    for mutation in (
+        [(n,mode,data) for n,mode,data in records if n!='addons/native-metal-probe'],
+        [('addons/mali-user-probe' if n=='addons/native-metal-probe' else n,mode,data) for n,mode,data in records],
+        [(n,0o644 if n=='addons/native-metal-probe' else mode,data) for n,mode,data in records],
+    ):
+        try:addon.validate_launchd_programs(mutation)
+        except ValueError:pass
+        else:raise AssertionError('A daemon without its packaged executable was accepted')
+assert addon.probe_files(b'signed-probe',b'shader')==[]
+
 assert patch.read_bytes()==original, 'The tracked patch was modified by the test'
-print('PASS: cache is idempotent; lsd and usermanagerd retain stock launchd policy; tampering is rejected; test used a temporary patch copy.')
+print('PASS: probe job and packaged executable agree; no-addon caches omit the job; stock services and cache pins are preserved.')
 
