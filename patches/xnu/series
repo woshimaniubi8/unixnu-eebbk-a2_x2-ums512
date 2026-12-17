@@ -224,3 +224,6 @@ bbk-a2-bcm2837-mpidr-affinity.patch
 # Bound real backboardd image identities and reset stages during A2 diagnosis.
 bbk-a2-abort-image-evidence.patch
 bbk-a2-bcm2837-reset-evidence.patch
+
+# PSCI starts UMS512 secondary CPUs at EL2; XNU requires EL1.
+bbk-a2-bcm2837-secondary-el.patch

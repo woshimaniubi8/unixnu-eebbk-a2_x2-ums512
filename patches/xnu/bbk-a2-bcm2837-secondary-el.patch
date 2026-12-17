@@ -1,0 +1,85 @@
+--- a/osfmk/arm64/start.s
++++ b/osfmk/arm64/start.s
+@@ -136,6 +136,82 @@
+ 	lsr		x9, x9, #2
+ 	add		w9, w9, #48
+ 	BBK_RESET_UART_CHAR
++	/*
++	 * PSCI CPU_ON returns the UMS512 secondaries at EL2 (R8: B2JRbj).
++	 * XNU start_cpu programs the EL1 translation regime and requires EL1.
++	 * Reuse BootShim's EL2->EL1h return and the architectural setup from
++	 * U-Boot v2026.01 armv8_switch_to_el1_m / Linux v6.18 el2_setup.h.
++	 * Only x9-x12/NZCV are scratch; keep PSCI x0-x3, LR and SP intact.
++	 */
++	mrs		x9, CurrentEL
++	cmp		x9, #0x4
++	b.eq	Lbbk_secondary_el_ready		// Existing EL1 entry is unchanged.
++	cmp		x9, #0x8
++	b.ne	Lbbk_secondary_bad_el
++
++	// Non-VHE AArch64 EL1, with stage 2 and EL1 interrupt routing disabled.
++	mov		x9, #(1 << 31)
++	msr		HCR_EL2, x9
++	isb
++	mov		x9, #0x33ff				// CPTR_EL2 RES1; no FP/SIMD traps.
++	msr		CPTR_EL2, x9
++	msr		HSTR_EL2, xzr
++	msr		VTTBR_EL2, xzr
++	mov		x9, #3					// EL1 physical counter/timer access.
++	msr		CNTHCTL_EL2, x9
++	// Preserve firmware CNTVOFF_EL2 exactly, as the boot CPU BootShim does.
++	// Resetting it only here could put secondaries on a different timebase.
++	mrs		x9, MIDR_EL1
++	msr		VPIDR_EL2, x9
++	mrs		x9, MPIDR_EL1
++	msr		VMPIDR_EL2, x9
++
++	// Permit the native GICv3 EL1 system-register interface before eret.
++	mrs		x9, ICC_SRE_EL2
++	orr		x9, x9, #1				// SRE
++	orr		x9, x9, #8				// Enable EL1 SRE access
++	msr		ICC_SRE_EL2, x9
++	isb
++	mrs		x9, ICC_SRE_EL2
++	tbz		x9, #0, Lbbk_secondary_bad_el
++	msr		ICH_HCR_EL2, xzr
++
++	// U-Boot's SCTLR_EL1 RES1 value, little endian with MMU/caches off.
++	movz	x9, #0x0800
++	movk	x9, #0x30d0, lsl #16
++	msr		SCTLR_EL1, x9
++	msr		MDSCR_EL1, xzr
++	mov		x9, sp
++	msr		SP_EL1, x9				// No stack use before start_cpu sets it.
++	adrp	x9, EXT(LowExceptionVectorBase)@page
++	add		x9, x9, EXT(LowExceptionVectorBase)@pageoff
++	msr		VBAR_EL1, x9
++	tlbi	vmalle1
++	dsb		sy
++	isb
++	mov		x9, #0x3c5				// AArch64 EL1h; DAIF masked.
++	msr		SPSR_EL2, x9
++	adr		x9, Lbbk_secondary_entered_el1
++	msr		ELR_EL2, x9
++	eret
++Lbbk_secondary_entered_el1:
++	// A successful EL2 handoff emits n1/o1/p1 for secondary 1/2/3.
++	BBK_RESET_MARK 109
++	mrs		x9, CurrentEL
++	cmp		x9, #0x4
++	b.ne	Lbbk_secondary_bad_el
++	lsr		x9, x9, #2
++	add		w9, w9, #48
++	BBK_RESET_UART_CHAR
++	b		Lbbk_secondary_el_ready
++Lbbk_secondary_bad_el:
++	mov		w9, #33					// Explicit unsupported-entry marker '!'.
++	BBK_RESET_UART_CHAR
++	msr		DAIFSet, #(DAIFSC_ALL)
++Lbbk_secondary_el_halt:
++	wfe
++	b		Lbbk_secondary_el_halt
++Lbbk_secondary_el_ready:
+ #endif
+ 	/*
+ 	 * On reset, both RVBAR_EL1 and VBAR_EL1 point here.  SPSel.SP is 1,
