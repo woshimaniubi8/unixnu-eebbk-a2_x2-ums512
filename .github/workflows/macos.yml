@@ -138,10 +138,13 @@ jobs:
           # offsets inside 32 MiB, which is also valid for the old 4K kernel.
           git -C UniXNU/drivers/DarwinBoot apply --unidiff-zero "$GITHUB_WORKSPACE/device/patches/unixnu/darwinboot-16k-window-alignment.patch"
           python3 "$GITHUB_WORKSPACE/device/scripts/install-memory-handoff.py" UniXNU
+          git -C UniXNU apply "$GITHUB_WORKSPACE/device/patches/unixnu/xnu-bbk-reset-sflags.patch"
           # ArmCpu keeps the commit this board was validated against.
           git clone -q https://github.com/UniXNU/ArmCpu.git UniXNU/drivers/ArmCpu
           git -C UniXNU/drivers/ArmCpu checkout -q 9066b53bbc82e92a98ec44a11dd50fd13eaf1a1b
           git -C UniXNU/drivers/ArmCpu apply "$GITHUB_WORKSPACE/device/patches/unixnu/armcpu-darwin-asm.patch"
+          git -C UniXNU/drivers/ArmCpu apply "$GITHUB_WORKSPACE/device/patches/unixnu/armcpu-smp-publication.patch"
+          git -C UniXNU/drivers/ArmCpu apply "$GITHUB_WORKSPACE/device/patches/unixnu/armcpu-timer-evidence.patch"
           FALLBACKS="$FALLBACKS drivers/ArmCpu"
           git -C UniXNU add $FALLBACKS
           git -C UniXNU -c user.name=ci -c user.email=ci@localhost commit -q -m "ci: pin submodules whose recorded commits are gone"
@@ -491,7 +494,8 @@ jobs:
           report=json.load(open(sys.argv[1]))
           assert report['initializer_deferred_until_iogpufamily_load']
           assert report['original_instructions_modified'] is False
-          assert report['system_process_grants']==['backboardd','SpringBoard','WidgetRenderer_','WidgetRenderer_D']
+          assert report['system_process_grants']==['backboardd','SpringBoard','WidgetRenderer_','WidgetRenderer_D',
+              'KaleidoscopePost','AegirPoster','CollectionsPoste','PhotosPosterProv','PosterBoard']
           assert set(report['bindings'])=={
               '__ZN15IOAcceleratorESC2EPK11OSMetaClass',
               '__ZN15IOAcceleratorESD2Ev',
@@ -577,7 +581,8 @@ jobs:
           report=json.load(open(sys.argv[1]))
           assert report['initializer_deferred_until_iogpufamily_load']
           assert report['original_instructions_modified'] is False
-          assert report['system_process_grants']==['backboardd','SpringBoard','WidgetRenderer_','WidgetRenderer_D']
+          assert report['system_process_grants']==['backboardd','SpringBoard','WidgetRenderer_','WidgetRenderer_D',
+              'KaleidoscopePost','AegirPoster','CollectionsPoste','PhotosPosterProv','PosterBoard']
           assert set(report['bindings'])=={
               '__ZN15IOAcceleratorESC2EPK11OSMetaClass',
               '__ZN15IOAcceleratorESD2Ev',

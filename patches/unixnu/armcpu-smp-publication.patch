@@ -1,0 +1,22 @@
+--- a/ArmCpu.cpp
++++ b/ArmCpu.cpp
+@@ -6,6 +6,7 @@
+ #include <libkern/c++/OSSymbol.h>
+ #include <machine/machine_routines.h>
+ #include <pexpert/pexpert.h>
++#include <mach/vm_param.h>
+ 
+ // Exact private entry from Darwin 23 arm/rtclock.h. Its full data header is
+ // not exported to IOKit; the IRQ path calls the real kernel implementation.
+@@ -768,7 +769,10 @@
+   uint64_t entry = static_cast<uint64_t> (ml_static_vtop (reinterpret_cast<vm_offset_t> (LowResetVectorBase)));
+   cleanToMemory (LowResetVectorBase, 0x10000);   // reset vector, start_cpu and the code up to the MMU enable
+   cleanToMemory (ResetHandlerData, 0x1000);
+-  cleanToMemory (const_boot_args, 0x1000);
++  // cpu_ttep and sysreg_restore precede const_boot_args in this page.
++  // Publish every bootstrap datum read before the secondary enables its MMU.
++  const vm_offset_t bootPage = trunc_page (reinterpret_cast<vm_offset_t> (const_boot_args));
++  cleanToMemory (reinterpret_cast<const void *> (bootPage), PAGE_SIZE);
+   armcpu_smp_step[logicalId] = 4;
+   int64_t result = psciCall (hvc, 0xc4000003ULL, affinity & 0xff00ffffffULL, entry, 0);
+   armcpu_smp_psci_rc[logicalId] = static_cast<int32_t> (result);

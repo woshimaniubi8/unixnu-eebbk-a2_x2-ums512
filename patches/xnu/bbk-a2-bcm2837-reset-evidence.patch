@@ -1,0 +1,90 @@
+--- a/osfmk/arm64/start.s
++++ b/osfmk/arm64/start.s
+@@ -90,6 +90,32 @@
+ #endif /* defined(KERNEL_INTEGRITY_KTRR) */
+ .endmacro
+ 
++#if defined(BCM2837) && XNU_NATIVE_BBK_MEMORY
++/*
++ * A2/X2 MMU-off reset evidence, using the existing SEC UART register layout.
++ * x9-x12 and NZCV are scratch at each site; preserve arguments, LR and SP.
++ * Limit each TX-ready poll to 65535 reads so diagnosis cannot hold a CPU.
++ */
++.macro BBK_RESET_UART_CHAR
++	movz	x10, #0x7010, lsl #16
++	mov		w11, #0xffff
++1:	ldr		w12, [x10, #8]
++	tbnz	w12, #15, 2f
++	subs	w11, w11, #1
++	b.ne	1b
++	b		3f
++2:	strb	w9, [x10]
++	dsb		sy
++3:
++.endmacro
++.macro BBK_RESET_MARK
++	mrs		x9, MPIDR_EL1
++	ubfx	x9, x9, #8, #3
++	add		w9, w9, #$0
++	BBK_RESET_UART_CHAR
++.endmacro
++#endif
++
+ /*
+  * Checks the reset handler for global and CPU-specific reset-assist functions,
+  * then jumps to the reset handler with boot args and cpu data. This is copied
+@@ -104,6 +130,13 @@
+ 	.align 12
+ 	.globl EXT(LowResetVectorBase)
+ LEXT(LowResetVectorBase)
++#if defined(BCM2837) && XNU_NATIVE_BBK_MEMORY
++	BBK_RESET_MARK 65
++	mrs		x9, CurrentEL
++	lsr		x9, x9, #2
++	add		w9, w9, #48
++	BBK_RESET_UART_CHAR
++#endif
+ 	/*
+ 	 * On reset, both RVBAR_EL1 and VBAR_EL1 point here.  SPSel.SP is 1,
+ 	 * so on reset the CPU will jump to offset 0x0 and on exceptions
+@@ -127,6 +160,9 @@
+ 	.align	7
+ 	.globl EXT(reset_vector)
+ LEXT(reset_vector)
++#if defined(BCM2837) && XNU_NATIVE_BBK_MEMORY
++	BBK_RESET_MARK 73
++#endif
+ 	// Preserve x0 for start_first_cpu, if called
+ 	// Unlock the core for debugging
+ 	msr		OSLAR_EL1, xzr
+@@ -164,6 +200,9 @@
+ 	b.eq	Lskip_cpu_reset_handler				// Not found
+ 	b		Lcheck_cpu_data_entry	// loop
+ Lfound_cpu_data_entry:
++#if defined(BCM2837) && XNU_NATIVE_BBK_MEMORY
++	BBK_RESET_MARK 81
++#endif
+ 
+ 
+ 	adrp	x20, EXT(const_boot_args)@page
+@@ -195,6 +234,9 @@
+ 	msr		TPIDR_EL1, x13
+ #endif /* __ARM_KERNEL_PROTECT__ */
+ 
++#if defined(BCM2837) && XNU_NATIVE_BBK_MEMORY
++	BBK_RESET_MARK 97
++#endif
+ 	blr		x0
+ Lskip_cpu_reset_handler:
+ 	b		.									// Hang if the handler is NULL or returns
+@@ -761,6 +803,10 @@
+ 	PAC_INIT_KEY_STATE tmp=x0, tmp2=x1
+ #endif /* HAS_APPLE_PAC */
+ 
++#if defined(BCM2837) && XNU_NATIVE_BBK_MEMORY
++	// Last physical-UART access; no physical writes after MMU enable.
++	BBK_RESET_MARK 105
++#endif
+ 	// Enable caches, MMU, ROP and JOP
+ 	MOV64   x0, SCTLR_EL1_DEFAULT
+ 	MSR_SCTLR_EL1_X0

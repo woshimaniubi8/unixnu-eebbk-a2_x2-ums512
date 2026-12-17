@@ -1,0 +1,27 @@
+--- a/scripts/build-xnu-4k-baseline.sh
++++ b/scripts/build-xnu-4k-baseline.sh
+@@ -579,11 +579,21 @@
+   echo 'Architectural timer entry requires the actual ArmCpu interrupt provider' >&2
+   exit 1
+ fi
+-EXTRA_MAKE_ARGS+=("start.o_SFLAGS_ADD=-DXNU_NATIVE_ARCH_TIMER=$NATIVE_ARCH_TIMER")
++# start.s does not inherit EXTRA_CFLAGS. Keep the board memory gate identical
++# for C and assembly, including incremental builds that already have start.o.
++NATIVE_BBK_MEMORY=0
++for flag in $EXTRA_CFLAGS; do
++  case "$flag" in
++    -DXNU_NATIVE_BBK_MEMORY=0|-DXNU_NATIVE_BBK_MEMORY=1) NATIVE_BBK_MEMORY=${flag##*=} ;;
++    -DXNU_NATIVE_BBK_MEMORY*) echo 'XNU_NATIVE_BBK_MEMORY must be 0 or 1' >&2; exit 1 ;;
++  esac
++done
++EXTRA_MAKE_ARGS+=("start.o_SFLAGS_ADD=-DXNU_NATIVE_ARCH_TIMER=$NATIVE_ARCH_TIMER -DXNU_NATIVE_BBK_MEMORY=$NATIVE_BBK_MEMORY")
+ NATIVE_TIMER_STAMP=$ROOT/build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/.native-arch-timer-mode
+-if [ "$(cat "$NATIVE_TIMER_STAMP" 2>/dev/null || echo 0)" != "$NATIVE_ARCH_TIMER" ]; then
++NATIVE_START_MODE="$NATIVE_ARCH_TIMER $NATIVE_BBK_MEMORY"
++if [ "$(cat "$NATIVE_TIMER_STAMP" 2>/dev/null || echo 0)" != "$NATIVE_START_MODE" ]; then
+   rm -f "$ROOT/build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/osfmk/DEVELOPMENT/start.o"
+-  printf '%s\n' "$NATIVE_ARCH_TIMER" > "$NATIVE_TIMER_STAMP"
++  printf '%s\n' "$NATIVE_START_MODE" > "$NATIVE_TIMER_STAMP"
+ fi
+ NATIVE_PAN=${XNU_NATIVE_PAN:-0}
+ if [ "$NATIVE_PAN" != 0 ] && [ "$NATIVE_PAN" != 1 ]; then

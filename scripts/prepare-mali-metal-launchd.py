@@ -87,13 +87,21 @@ def compress_cache(data):
 def job():
     return plistlib.loads((ROOT/'drivers/SprdPlatform/userspace/mali-metal-job.plist').read_bytes())
 
+def legacy_job():
+    previous=job()
+    previous['ProgramArguments']=['/private/var/ngpu/addons/native-metal-probe']
+    previous.pop('StandardOutPath',None)
+    previous.pop('StandardErrorPath',None)
+    return previous
+
 def validate(config,require_job):
     old=copy.deepcopy(config)
     entry=old['LaunchDaemons'].pop(JOB_PATH,None)
     old['LaunchDaemons'].pop(SPLASH_PATH,None)
     if require_job is True and entry!=job():raise ValueError('Owner Metal job differs or is absent')
     if require_job is False and entry is not None:raise ValueError('Owner Metal job requires a packaged probe')
-    if entry is not None and entry!=job():raise ValueError('Conflicting owner label')
+    if entry is not None and entry!=job() and not (require_job is None and entry==legacy_job()):
+        raise ValueError('Conflicting owner label')
     container = old['LaunchDaemons'].get(CONTAINER_JOB)
     if isinstance(container, dict):
         args = container.get('ProgramArguments') or []

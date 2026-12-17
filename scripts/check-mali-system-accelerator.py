@@ -2,6 +2,7 @@
 """Verify the final kernel still carries the audited original accelerator base."""
 import hashlib
 import json
+import re
 import struct
 import sys
 from pathlib import Path
@@ -85,10 +86,14 @@ for address, digest in reference["original_entry_sha256"].items():
         f"Original accelerator ABI entry changed at {address}"
 
 if not reference_only:
+    policy=(root / "drivers/SprdPlatform/mali/NativeMaliSystemPolicy.h").read_text()
+    grant=re.search(r"GrantProcessList\s*=\s*(.*?);",policy,re.S)
+    assert grant, "System Metal process policy absent"
+    grant_bytes="".join(re.findall(r'"([^"\\]*)"',grant[1])).encode("ascii")
     for value in (b"IOAcceleratorES", b"NativeSprdMaliService", b"MetalPluginName",
                   b"MetalPluginClassName", b"VivaMTLDriver", b"VMDevice",
                   b"NativeSandboxGrantProcess",
-                  b"backboardd,SpringBoard,WidgetRenderer_,WidgetRenderer_D"):
+                  grant_bytes):
         assert value in data, f"System accelerator publication marker absent: {value!r}"
     # A linked constructor and correct base ABI do not prove registration.
     # Audit the final executable call sequence: this caught M194, whose

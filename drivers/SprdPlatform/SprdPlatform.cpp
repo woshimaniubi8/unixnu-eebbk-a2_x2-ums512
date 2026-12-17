@@ -53,6 +53,9 @@ extern "C" const uint8_t sprd_wcn_firmware_end[];
 extern "C" volatile uint32_t armcpu_smp_step[8], armcpu_smp_seen_mpidr[8], armcpu_smp_fail[8];
 extern "C" volatile int32_t armcpu_smp_psci_rc[8];
 extern "C" volatile uint32_t armcpu_core_timer[8], armcpu_core_sgi[8];
+extern "C" void armcpu_timer_trace_arm(void);
+extern "C" unsigned armcpu_timer_trace_count(void);
+extern "C" bool armcpu_timer_trace_read(unsigned,uint64_t *);
 using namespace SprdBus;
 namespace {
 constexpr FuelOcvPoint kFactoryOcvCapacity[]={{4386000,100},{4329000,95},{4274000,90},{4217000,85},{4160000,80},{4106000,75},{4055000,70},{4008000,65},{3964000,60},{3905000,55},{3866000,50},{3840000,45},{3818000,40},{3800000,35},{3784000,30},{3766000,25},{3744000,20},{3719000,15},{3690000,10},{3679000,5},{3460000,0}};
@@ -343,6 +346,7 @@ class NativeSprdPlatform : public IOService {
     uint32_t aonAdded[2]={},apAdded=0,clockSaved[2]={};bool clockChanged=false;
     uint32_t gpioSaved[3]={};bool gpioChanged=false,pmicChanged=false,pmicReady=false;
     uint16_t pmicMask=0;unsigned touchKind=0,touchW=0,touchH=0,ticks=0,touchErrors=0,touchReports=0,keyErrors=0;
+    bool timerTracePrinted=false;
     uint16_t chipLo=0,chipHi=0;
     uint8_t goodixId[6]={},ftsId[3]={},chargerId=0;
     int goodixResult=Invalid,goodixConfigResult=Invalid,ftsResult[3]={Invalid,Invalid,Invalid},chargerResult=Invalid;
@@ -852,6 +856,27 @@ void NativeSprdPlatform::poll() {
         const uint8_t report=homeChord.missed(nowMs);
         if(keys)(void)sprd_hid_buttons(keys,report);
         if(keyErrors++<8)IOLog("bbk input: PMIC read failed %d; physical levels unchanged\n",r);
+    }
+    if(ticks==1000) {
+        armcpu_timer_trace_arm();
+        IOLog("A2 timer-arm: tick=%u now_ns=%llu\n",ticks,nowNs);
+    }
+    if(ticks>=2000 && !timerTracePrinted && armcpu_timer_trace_count()==32) {
+        timerTracePrinted=true;
+        IOLog("A2 timer-window: count=32 tick=%u now_ns=%llu\n",ticks,nowNs);
+        for(unsigned sample=0;sample<32;sample++) {
+            uint64_t words[13]={};
+            if(!armcpu_timer_trace_read(sample,words)) {
+                IOLog("A2 timer-read-error: sample=%u\n",sample);
+                break;
+            }
+            for(unsigned phase=0;phase<3;phase++) {
+                const unsigned at=1+4*phase;
+                IOLog("A2 timer: sample=%u phase=%u freq=%llu ct=%llu cval=%llu tval=%d ctl=0x%llx\n",
+                    sample,phase,words[0],words[at],words[at+1],
+                    static_cast<int32_t>(words[at+2]),words[at+3]);
+            }
+        }
     }
     // Print remembered probe results after the early console transition too.
     // This records observed IDs; it does not reinitialize or reset devices.

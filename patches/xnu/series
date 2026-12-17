@@ -220,3 +220,7 @@ bbk-a2-desktop-diagnostics.patch
 
 # Preserve the full MPIDR affinity on BCM2837 reset so secondary CPUs map correctly.
 bbk-a2-bcm2837-mpidr-affinity.patch
+
+# Bound real backboardd image identities and reset stages during A2 diagnosis.
+bbk-a2-abort-image-evidence.patch
+bbk-a2-bcm2837-reset-evidence.patch
