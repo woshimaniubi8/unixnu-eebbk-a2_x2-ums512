@@ -153,8 +153,12 @@ def prepare(root):
          '   unsigned vertex_count = ctx->vertex_count;',1),
         ('batch->indices = panfrost_get_index_buffer_bounded(\n'
          '         batch, info, draw, &min_index, &max_index);',
-         'batch->indices = panfrost_get_index_buffer_bounded(\n'
+         'uint64_t indices = panfrost_get_index_buffer_bounded(\n'
          '         &batch, info, draw, &min_index, &max_index);\n'
+         '      if (!batch)\n'
+         '         return 0;\n'
+         '\n'
+         '      batch->indices = indices;\n'
          '      *batch_ptr = batch;',1),
         ('unsigned vertex_count =\n'
          '      panfrost_draw_get_vertex_count(batch, info, draw, idvs);\n'
