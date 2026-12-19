@@ -6,10 +6,12 @@ configuration (the only non-Apple machine configuration XNU carries) plus the
 UMS512 patch series.  Four pieces of that machine configuration / image assume
 Apple hardware and abort the boot on UMS512:
 
-1. ``pexpert/arm/pe_init.c`` maps the BCM2837/Raspberry-Pi VRAM panic log at
-   physical 0x3C0FC000 and dereferences it.  Nothing is mapped there on this
-   SoC, so the very first ``PE_create_console()`` takes a data abort.  Retarget
-   the mapping to the board's display reservation (0x9E000000, real DRAM).
+1. ``pexpert/arm/pe_init.c`` defaults to the BCM2837/Raspberry-Pi panic log at
+   physical 0x3C0FC000.  This is not an A2 panic buffer.  Build A2 with
+   ``XNU_DT_PANIC_REGION=1`` and invoke this script with ``--dt-panic-region``;
+   that mode refuses either static-address sequence and leaves panic-log setup
+   to an explicitly declared ``/pram`` device-tree node.  Do not map the panel's
+   scanout framebuffer as a persistent panic buffer.
 
 2. The prelinked AppleMobileFileIntegrity kext panics with
    ``"AMFI: No PMGR?" @ConfigurationSettings.cpp:235`` because the UMS512 has
@@ -35,7 +37,7 @@ Apple hardware and abort the boot on UMS512:
 All patches are pattern based so they survive unrelated rebuilds, and the
 script is idempotent.
 
-Usage: patch-bringup-kernel.py <kernel.macho>
+Usage: patch-bringup-kernel.py [--dt-panic-region] <kernel.macho>
 """
 
 import importlib.util
@@ -133,7 +135,19 @@ def find_string_ref(segments, data, target):
     return None
 
 
-def patch_vram_panic_log(data, segments):
+def patch_vram_panic_log(data, segments, dt_panic_region=False):
+    if dt_panic_region:
+        old_offset = data.find(VRAM_OLD)
+        new_offset = data.find(VRAM_NEW)
+        if old_offset >= 0 or new_offset >= 0:
+            old_location = "0x%x" % old_offset if old_offset >= 0 else "absent"
+            new_location = "0x%x" % new_offset if new_offset >= 0 else "absent"
+            print("vram panic log: DT mode conflicts with a static panic address "
+                  "(old=%s new=%s)" % (old_location, new_location), file=sys.stderr)
+            return False
+        print("vram panic log: static address disabled; use only an explicit /pram node")
+        return True
+
     hits = []
     offset = data.find(VRAM_OLD)
     while offset >= 0:
@@ -333,17 +347,22 @@ def patch_amfi_model_policy(data, segments):
 
 
 def main():
-    if len(sys.argv) != 2:
+    arguments = sys.argv[1:]
+    dt_panic_region = False
+    if arguments and arguments[0] == "--dt-panic-region":
+        dt_panic_region = True
+        arguments = arguments[1:]
+    if len(arguments) != 1:
         print(__doc__.strip().splitlines()[-1], file=sys.stderr)
         return 2
-    path = sys.argv[1]
+    path = arguments[0]
     with open(path, "rb") as handle:
         data = bytearray(handle.read())
     segments = read_segments(data)
     if not segments:
         print("no LC_SEGMENT_64 commands found", file=sys.stderr)
         return 1
-    ok = patch_vram_panic_log(data, segments)
+    ok = patch_vram_panic_log(data, segments, dt_panic_region)
     ok = patch_amfi_no_pmgr(data, segments) and ok
     ok = patch_amfi_ct_policy(data, segments) and ok
     ok = patch_amfi_model_policy(data, segments) and ok
