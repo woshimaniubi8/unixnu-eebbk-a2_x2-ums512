@@ -124,15 +124,14 @@ def prepare(root):
         ('   if (needs_indices) {\n'
          '      /* Fallback */\n'
          '      u_vbuf_get_minmax_index(&ctx->base, info, draw, min_index, max_index);',
-         '   /* Record the resource access before a synchronized CPU map can flush\n'
-         '    * and clean up this batch. The address remains valid for the draw.\n'
-         '    */\n'
-         '   uint64_t index_buffer = panfrost_get_index_buffer(batch, info, draw);\n'
-         '\n'
          '   if (needs_indices) {\n'
          '      /* Fallback */\n'
          '      u_vbuf_get_minmax_index(&ctx->base, info, draw, min_index, max_index);',1),
         ('   return panfrost_get_index_buffer(batch, info, draw);',
+         '   /* A synchronized map can submit and clean the current batch when it\n'
+         '    * is the index resource writer. Reacquire it before tracking the\n'
+         '    * draw resource or allocating transient user indices.\n'
+         '    */\n'
          '   if (!batch->seqnum) {\n'
          '      batch = panfrost_get_batch_for_fbo(ctx);\n'
          '      *batch_ptr = batch;\n'
@@ -140,7 +139,7 @@ def prepare(root):
          '         return 0;\n'
          '   }\n'
          '\n'
-         '   return index_buffer;',1)])
+         '   return panfrost_get_index_buffer(batch, info, draw);',1)])
     edit('mesa/src/src/gallium/drivers/panfrost/pan_context.h',[(
         'uint64_t\npanfrost_get_index_buffer_bounded(struct panfrost_batch *batch,',
         'uint64_t\npanfrost_get_index_buffer_bounded(struct panfrost_batch **batch_ptr,',1)])
