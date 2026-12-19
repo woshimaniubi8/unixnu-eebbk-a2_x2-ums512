@@ -554,7 +554,7 @@ jobs:
           set -euxo pipefail
           KERNEL=$(ls out/*/*/*/kernel/kernel.macho | head -n 1)
           test -f "$KERNEL"
-          python3 "$GITHUB_WORKSPACE/device/scripts/patch-bringup-kernel.py" "$KERNEL"
+          python3 "$GITHUB_WORKSPACE/device/scripts/patch-bringup-kernel.py" --dt-panic-region "$KERNEL"
           # The offline Data seed is a plain unencrypted APFS volume.  Role=Data
           # makes APFS enforce the Data-volume encryption policy; NOP the exact
           # role/flag check in the prelinked APFS kext for this bring-up image.
