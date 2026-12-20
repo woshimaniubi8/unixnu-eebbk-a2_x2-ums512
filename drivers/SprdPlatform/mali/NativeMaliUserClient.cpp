@@ -553,7 +553,7 @@ IOReturn NativeMaliUserClient::dispatch(uint32_t method, const void *input,
         memcpy(&request, input, sizeof(request));
         NativeMaliJobCompletion completion{};
         const IOReturn result = waitFence(request, &completion);
-        if(result == kIOReturnIOError && completion.isFault()) {
+        if(completion.isFault()) {
             alignas(64) uint8_t packed[64] = {};
             if(bo_.readMapped(completion.jsHead, packed, sizeof(packed)) == kIOReturnSuccess) {
                 NativeMaliJobHeader header{};
