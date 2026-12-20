@@ -253,7 +253,11 @@ IOReturn NativeMaliUserClient::chooseSlot(uint64_t chain, uint32_t *slot)
         selected=required;
         chain=header.next;
         if(!chain) {
-            if(jobs_->faulted(selected))return kIOReturnNotReady;
+            if(jobs_->faulted(selected)) {
+                IOLog("M188 mali: chooseSlot faulted slot=%u present=0x%x\n",
+                    selected,jobs_->present());
+                return kIOReturnNotReady;
+            }
             if(jobs_->outstanding(selected))return kIOReturnBusy;
             *slot=selected;
             return kIOReturnSuccess;
@@ -333,35 +337,45 @@ IOReturn NativeMaliUserClient::submit(const NativeMaliAbiSubmit &request,
     reply->fence = 0;
     if(!open_)return kIOReturnNotReady;
 
+    uint32_t slot = 0;
+    const auto fail = [&](const char *stage, IOReturn value) -> IOReturn {
+        IOLog("M188 mali: submit fail stage=%s result=0x%x slot=%u present=0x%x faulted=%u/%u/%u outstanding=%u/%u/%u\n",
+            stage, value, slot, jobs_->present(),
+            jobs_->faulted(0) ? 1u : 0u, jobs_->faulted(1) ? 1u : 0u,
+            jobs_->faulted(2) ? 1u : 0u,
+            jobs_->outstanding(0) ? 1u : 0u, jobs_->outstanding(1) ? 1u : 0u,
+            jobs_->outstanding(2) ? 1u : 0u);
+        return value;
+    };
+
     IOReturn result = NativeMaliAbiValidate::submit(request);
-    if(result != kIOReturnSuccess)return result;
+    if(result != kIOReturnSuccess)return fail("validate", result);
     /* The chain head must be an address this client mapped: the hardware will
      * fetch 64 bytes there, and an unmapped address is a GPU fault. */
     if(!bo_.covers(request.job_chain, NativeMaliJobHeadAlignment))
-        return kIOReturnBadArgument;
+        return fail("covers", kIOReturnBadArgument);
 
     if(request.wait_fence) {
         const NativeMaliFence dependency{
             NativeMaliAbiValidate::fenceSlot(request.wait_fence),
             NativeMaliAbiValidate::fenceSeqno(request.wait_fence)};
         result = waitForFence(dependency, request.wait_timeout_ns, nullptr);
-        if(result != kIOReturnSuccess)return result;
+        if(result != kIOReturnSuccess)return fail("waitfence", result);
     }
 
-    uint32_t slot = 0;
-    if(hasOutstanding())return kIOReturnBusy;
+    if(hasOutstanding())return fail("owned", kIOReturnBusy);
     result=bo_.maintainMapped(true);
-    if(result!=kIOReturnSuccess)return result;
+    if(result!=kIOReturnSuccess)return fail("maintain", result);
     result=chooseSlot(request.job_chain,&slot);
-    if(result!=kIOReturnSuccess)return result;
+    if(result!=kIOReturnSuccess)return fail("choose", result);
 
     uint32_t flushId = 0;
     result = gpu_->latestFlushId(&flushId);
-    if(result != kIOReturnSuccess)return result;
+    if(result != kIOReturnSuccess)return fail("flushid", result);
 
     NativeMaliFence fence{};
     result = jobs_->submit(slot, request.job_chain, as_, flushId, &fence);
-    if(result != kIOReturnSuccess)return result;
+    if(result != kIOReturnSuccess)return fail("jobsubmit", result);
 
     submitted_[slot] = fence.seqno;
     nextSlot_ = (slot + 1) % NativeMaliJobSlotCount;

@@ -87,15 +87,15 @@ IOReturn NativeMaliJobSlot::submit(uint32_t js, uint64_t head, uint32_t as,
     uint32_t flushId, NativeMaliFence *fence)
 {
     if(fence)*fence = NativeMaliFence{};
-    if(!prepared())return kIOReturnNotReady;
+    if(!prepared()) { IOLog("M188 mali: jobslot submit not prepared js=%u\n",js); return kIOReturnNotReady; }
     if(!kWriteAuthorized)return kIOReturnUnsupported;
-    if(jsPresent_ == 0 || shaderPresent_ == 0)return kIOReturnNotReady;
+    if(jsPresent_ == 0 || shaderPresent_ == 0) { IOLog("M188 mali: jobslot submit no js/shader js=%u present=0x%x shader=0x%x\n",js,jsPresent_,shaderPresent_); return kIOReturnNotReady; }
     if(js >= NativeMaliJobSlotCount || (jsPresent_ & (1u << js)) == 0)
         return kIOReturnBadArgument;
     /* One job per slot: the DONE bit carries no job identity, so a second job
      * in flight would make waitForCompletion() ambiguous. */
     if(outstanding_[js])return kIOReturnBusy;
-    if(faulted_[js])return kIOReturnNotReady;
+    if(faulted_[js]) { IOLog("M188 mali: jobslot submit faulted js=%u seq=%u\n",js,emitSeqno_[js]); return kIOReturnNotReady; }
     if(as > NativeMaliJobMaxAddressSpace || !mmu_->isAllocated(as))
         return kIOReturnBadArgument;
     /* 0 is not a chain: NativeMaliJobChain::firstJob() returns 0 for an empty
@@ -104,15 +104,15 @@ IOReturn NativeMaliJobSlot::submit(uint32_t js, uint64_t head, uint32_t as,
     if(!head || head % NativeMaliJobHeadAlignment)return kIOReturnBadArgument;
 
     IOReturn result = power_->gpuReadable();
-    if(result != kIOReturnSuccess)return result;
+    if(result != kIOReturnSuccess) { IOLog("M188 mali: jobslot submit gpuReadable=0x%x js=%u\n",result,js); return result; }
 
     /* panfrost_job.c:217: WARN_ON(job_read(pfdev, JS_COMMAND_NEXT(js))). A
      * pending command means this slot was not drained, so starting a chain
      * would overwrite it. */
     uint32_t staged = 0;
     result = registers_->read32(JS_COMMAND_NEXT(js), &staged);
-    if(result != kIOReturnSuccess)return result;
-    if(staged)return kIOReturnBusy;
+    if(result != kIOReturnSuccess) { IOLog("M188 mali: jobslot submit read JS_COMMAND_NEXT=0x%x js=%u\n",result,js); return result; }
+    if(staged) { IOLog("M188 mali: jobslot submit staged=0x%x js=%u\n",staged,js); return kIOReturnBusy; }
 
     /* panfrost_jm_reset_interrupts() (panfrost_job.c:435-438) clears every job
      * event after a GPU reset, because the JM can latch one that no job of ours
