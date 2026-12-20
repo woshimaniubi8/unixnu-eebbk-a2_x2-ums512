@@ -317,6 +317,21 @@ bool NativeMaliBoTable::covers(uint64_t start, uint64_t bytes) const
     return false;
 }
 
+bool NativeMaliBoTable::bounds(uint64_t address, uint64_t *base,
+    uint64_t *bytes) const
+{
+    for(const Slot &slot : slot_) {
+        if(!slot.live || !slot.mapped)continue;
+        const uint64_t begin = slot.memory.iova();
+        const uint64_t size = slot.memory.bytes();
+        if(address < begin || address - begin >= size)continue;
+        if(base)*base = begin;
+        if(bytes)*bytes = size;
+        return true;
+    }
+    return false;
+}
+
 bool NativeMaliBoTable::mapped(uint64_t handle) const
 {
     const Slot *slot = find(handle);

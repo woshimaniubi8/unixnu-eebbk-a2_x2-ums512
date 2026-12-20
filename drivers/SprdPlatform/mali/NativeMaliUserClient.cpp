@@ -575,6 +575,17 @@ IOReturn NativeMaliUserClient::dispatch(uint32_t method, const void *input,
                             static_cast<unsigned long long>(words[2]),
                             static_cast<unsigned long long>(words[3]));
                     }
+                    uint64_t faultBase = 0, faultBytes = 0;
+                    if(bo_.bounds(header.faultPointer, &faultBase, &faultBytes))
+                        IOLog("M188 mali: fault pointer in bo base=0x%llx bytes=%llu offset=0x%llx\n",
+                            static_cast<unsigned long long>(faultBase),
+                            static_cast<unsigned long long>(faultBytes),
+                            static_cast<unsigned long long>(header.faultPointer - faultBase));
+                    NativeMaliGpuFault gpuFault{};
+                    const IOReturn gpuFaultRead = gpu_->readFault(&gpuFault);
+                    IOLog("M188 mali: gpu fault read=0x%x status=0x%x addr=0x%llx\n",
+                        gpuFaultRead, gpuFault.status,
+                        static_cast<unsigned long long>(gpuFault.address()));
                 }
             }
         }

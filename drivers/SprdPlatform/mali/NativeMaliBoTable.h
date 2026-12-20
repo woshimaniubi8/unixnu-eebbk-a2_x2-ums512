@@ -136,6 +136,7 @@ public:
      * chain head is only a GPU address; this is how the submission path checks
      * that the address is one this client actually mapped. */
     bool covers(uint64_t start, uint64_t bytes) const;
+    bool bounds(uint64_t address, uint64_t *base, uint64_t *bytes) const;
     IOReturn readMapped(uint64_t address, void *output, size_t bytes) const;
     // Sample a retired slot's reported head. Only owned writable BOs can
     // supply device writeback. The caller must have reaped the job first.
