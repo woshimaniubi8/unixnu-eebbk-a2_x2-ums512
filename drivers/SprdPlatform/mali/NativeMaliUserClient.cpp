@@ -394,11 +394,11 @@ IOReturn NativeMaliUserClient::waitFence(const NativeMaliAbiWaitFence &request,
         NativeMaliAbiValidate::fenceSlot(request.fence),
         NativeMaliAbiValidate::fenceSeqno(request.fence)};
     if(request.timeout_ns>1000000000ULL)return kIOReturnBadArgument;
-    const IOReturn result = waitForFence(fence, request.timeout_ns, completion);
-    if(result != kIOReturnSuccess)
+    const IOReturn waited = waitForFence(fence, request.timeout_ns, completion);
+    if(waited != kIOReturnSuccess)
         IOLog("M188 mali: user waitFence result=0x%x fence=0x%llx\n",
-            result, static_cast<unsigned long long>(request.fence));
-    return result;
+            waited, static_cast<unsigned long long>(request.fence));
+    return waited;
 }
 
 IOReturn NativeMaliUserClient::status(NativeMaliAbiStatus *reply)
