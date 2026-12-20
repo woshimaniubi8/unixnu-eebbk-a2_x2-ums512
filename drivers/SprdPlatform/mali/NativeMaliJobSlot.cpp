@@ -90,7 +90,7 @@ IOReturn NativeMaliJobSlot::submit(uint32_t js, uint64_t head, uint32_t as,
     if(fence)*fence = NativeMaliFence{};
     if(!prepared()) { IOLog("M188 mali: jobslot submit not prepared js=%u\n",js); return kIOReturnNotReady; }
     if(!kWriteAuthorized)return kIOReturnUnsupported;
-    if(jsPresent_ == 0 || shaderPresent_ == 0) { IOLog("M188 mali: jobslot submit no js/shader js=%u present=0x%x shader=0x%x\n",js,jsPresent_,shaderPresent_); return kIOReturnNotReady; }
+    if(jsPresent_ == 0 || shaderPresent_ == 0) { IOLog("M188 mali: jobslot submit no js/shader js=%u present=0x%x shader=0x%llx\n",js,jsPresent_,static_cast<unsigned long long>(shaderPresent_)); return kIOReturnNotReady; }
     if(js >= NativeMaliJobSlotCount || (jsPresent_ & (1u << js)) == 0)
         return kIOReturnBadArgument;
     /* One job per slot: the DONE bit carries no job identity, so a second job
