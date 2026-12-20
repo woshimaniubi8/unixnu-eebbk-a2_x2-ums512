@@ -3,6 +3,7 @@
  * in NativeMaliJobSlot.h. */
 #include "NativeMaliJobSlot.h"
 #include "NativeMaliRegs.h"
+#include <IOKit/IOLib.h>
 
 IOReturn NativeMaliJobSlot::prepare(NativeMaliRegisterTarget *registers,
     NativeMaliPower *power, NativeMaliMmu *mmu)
