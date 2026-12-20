@@ -161,6 +161,12 @@ struct NativeMaliFence {
 struct NativeMaliJobCompletion {
     uint32_t rawStatus = 0;
     uint32_t jsStatus = 0;
+    /* Job manager register snapshot before acknowledging ERR. These are
+     * observed GPU addresses. Either may differ from the failing descriptor. */
+    uint64_t jsHead = 0;
+    uint64_t jsTail = 0;
+    IOReturn jsHeadRead = kIOReturnNotReady;
+    IOReturn jsTailRead = kIOReturnNotReady;
 
     uint32_t exception() const { return jsStatus & 0xFF; }
     /* panfrost_exception_is_fault(): everything above MAX_NON_FAULT (0x3f) is
@@ -378,6 +384,7 @@ private:
     IOReturn writeSequence(uint32_t js, uint64_t head, uint64_t affinity,
         uint32_t config, uint32_t flushId);
     IOReturn writePair(uint32_t low, uint32_t high, uint64_t value);
+    IOReturn readErrorAddress(uint32_t low, uint32_t high, uint64_t &address);
 
     NativeMaliRegisterTarget *registers_ = nullptr;
     NativeMaliPower *power_ = nullptr;

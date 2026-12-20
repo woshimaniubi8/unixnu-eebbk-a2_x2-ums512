@@ -55,6 +55,17 @@ IOReturn NativeMaliJobSlot::writePair(uint32_t low, uint32_t high,
     return registers_->write32(high, uint32_t(value >> 32));
 }
 
+IOReturn NativeMaliJobSlot::readErrorAddress(uint32_t low, uint32_t high,
+    uint64_t &address)
+{
+    uint32_t lo = 0, hi = 0;
+    IOReturn result = registers_->read32(low, &lo);
+    if(result != kIOReturnSuccess)return result;
+    result = registers_->read32(high, &hi);
+    if(result == kIOReturnSuccess)address = (uint64_t(hi) << 32) | lo;
+    return result;
+}
+
 IOReturn NativeMaliJobSlot::writeSequence(uint32_t js, uint64_t head,
     uint64_t affinity, uint32_t config, uint32_t flushId)
 {
@@ -173,6 +184,12 @@ IOReturn NativeMaliJobSlot::waitForCompletion(uint32_t js,
          * reset path to call yet, so the slot is latched instead. */
         result = registers_->read32(JS_STATUS(js), &completion->jsStatus);
         if(result != kIOReturnSuccess)return result;
+        /* Panfrost reports both addresses on job errors. Observe them before
+         * acknowledging ERR and keep read errors separate from fence reaping. */
+        completion->jsHeadRead = readErrorAddress(JS_HEAD_LO(js), JS_HEAD_HI(js),
+            completion->jsHead);
+        completion->jsTailRead = readErrorAddress(JS_TAIL_LO(js), JS_TAIL_HI(js),
+            completion->jsTail);
         result = registers_->write32(JS_COMMAND_NEXT(js), JS_COMMAND_NOP);
         if(result != kIOReturnSuccess)return result;
         result = registers_->write32(JOB_INT_CLEAR, status & (doneBit | errorBit));

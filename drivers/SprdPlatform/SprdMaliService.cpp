@@ -632,6 +632,14 @@ IOReturn NativeSprdMaliUserClient::action(OSObject *target,void *,
                     jsError ? NativeMaliFault::exceptionName(completion.exception()) : "n/a",
                     gpuFaultRead,gpuFault.status,gpuFault.address(),
                     mmuFaultRead,mmuFault.status,mmuFault.address());
+                if(jsError) {
+                    char processName[17] = {};
+                    proc_selfname(processName, sizeof(processName));
+                    IOLog("M188 mali: slot snapshot as=%u client=%s fence=0x%llx chain=0x%llx head_read=0x%x head=0x%llx tail_read=0x%x tail=0x%llx\n",
+                        s->as, processName, reply.fence, request.job_chain,
+                        completion.jsHeadRead, completion.jsHead,
+                        completion.jsTailRead, completion.jsTail);
+                }
             } else if(reports++<16)
                 IOLog("M188 mali: shared completion as=%u fence=0x%llx result=0x%x\n",
                     s->as,reply.fence,result);
