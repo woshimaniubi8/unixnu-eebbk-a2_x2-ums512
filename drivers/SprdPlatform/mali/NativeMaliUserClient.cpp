@@ -554,11 +554,8 @@ IOReturn NativeMaliUserClient::dispatch(uint32_t method, const void *input,
         memcpy(&request, input, sizeof(request));
         NativeMaliJobCompletion completion{};
         const IOReturn result = waitFence(request, &completion);
-        if(result != kIOReturnSuccess || completion.jsStatus)
-            IOLog("M188 mali: waitFence completion raw=0x%x jsStatus=0x%x exc=%u isFault=%d jsHead=0x%llx\n",
-                completion.rawStatus, completion.jsStatus, completion.exception(),
-                completion.isFault() ? 1 : 0,
-                static_cast<unsigned long long>(completion.jsHead));
+        IOLog("M188 mali: after waitFence result=0x%x jsStatus=0x%x exc=%u\n",
+            result, completion.jsStatus, completion.exception());
         if(completion.isFault()) {
             alignas(64) uint8_t packed[64] = {};
             if(bo_.readMapped(completion.jsHead, packed, sizeof(packed)) == kIOReturnSuccess) {
