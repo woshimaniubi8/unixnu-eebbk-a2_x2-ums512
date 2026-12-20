@@ -177,6 +177,10 @@ class NativeSprdMaliService final : public IOAcceleratorES {
 
 public:
     IOReturn sharedMemoryError() const { return sharedMemoryError_; }
+    IOReturn readGpuFault(NativeMaliGpuFault *fault) { return core_.readFault(fault); }
+    IOReturn readMmuFault(uint32_t as,NativeMaliMmuFault *fault) {
+        return mmu_.readFault(as,fault);
+    }
     void failSharedMemory(IOReturn error) {
         if(sharedMemoryError_==kIOReturnSuccess)sharedMemoryError_=error;
     }
@@ -617,9 +621,9 @@ IOReturn NativeSprdMaliUserClient::action(OSObject *target,void *,
                     (completion.rawStatus & JOB_INT_MASK_ERR(js))!=0;
                 NativeMaliGpuFault gpuFault{};
                 NativeMaliMmuFault mmuFault{};
-                const IOReturn gpuFaultRead=jsError ? core_.readFault(&gpuFault)
+                const IOReturn gpuFaultRead=jsError ? owner->readGpuFault(&gpuFault)
                     : kIOReturnNotReady;
-                const IOReturn mmuFaultRead=jsError ? mmu_.readFault(s->as,&mmuFault)
+                const IOReturn mmuFaultRead=jsError ? owner->readMmuFault(s->as,&mmuFault)
                     : kIOReturnNotReady;
                 IOLog("M188 mali: shared failure as=%u submit=0x%x wait=0x%x fence=0x%llx js=%u seq=%u raw=0x%x js_status=0x%x exception=%s gpu_read=0x%x gpu_status=0x%x gpu_address=0x%llx mmu_read=0x%x mmu_status=0x%x mmu_address=0x%llx\n",
                     s->as,submitResult,waitResult,reply.fence,js,
