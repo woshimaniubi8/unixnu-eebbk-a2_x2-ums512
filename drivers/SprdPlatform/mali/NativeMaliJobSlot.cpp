@@ -168,7 +168,7 @@ IOReturn NativeMaliJobSlot::waitForCompletion(uint32_t js,
         result = registers_->read32(JOB_INT_RAWSTAT, &status);
         if(result != kIOReturnSuccess)return result;
         if(status & (doneBit | errorBit))break;
-        if(waited >= timeout_us)return kIOReturnTimeout;
+        if(waited >= timeout_us) { IOLog("M188 mali: job wait timeout js=%u\n",js); return kIOReturnTimeout; }
         result = registers_->delay(poll_us);
         if(result != kIOReturnSuccess)return result;
         waited += poll_us;
@@ -176,6 +176,7 @@ IOReturn NativeMaliJobSlot::waitForCompletion(uint32_t js,
     completion->rawStatus = status;
 
     if(status & errorBit) {
+        IOLog("M188 mali: job wait error js=%u raw=0x%x\n",js,status);
         /* panfrost_job_handle_err() (panfrost_job.c:454-470) reads JS_STATUS for
          * the reason, and panfrost_jm_handle_irq() (panfrost_job.c:544-550)
          * cancels the staged next command. Both are repeated by a retry if one
@@ -238,6 +239,7 @@ IOReturn NativeMaliJobSlot::abort(const NativeMaliFence &fence)
     result=registers_->write32(JOB_INT_CLEAR,MK_JS_MASK(js));
     if(result!=kIOReturnSuccess)return result;
     outstanding_[js]=false;
+    IOLog("M188 mali: job abort js=%u\n",js);
     faulted_[js]=true;
     // An aborted fence is not a successful completion.
     return kIOReturnSuccess;
