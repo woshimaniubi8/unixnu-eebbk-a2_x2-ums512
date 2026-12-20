@@ -310,6 +310,18 @@ IOReturn NativeMaliUserClient::waitForFence(const NativeMaliFence &fence,
     if(result == kIOReturnIOError && !jobs_->outstanding(fence.js)) {
         deadSeqno_[fence.js]=fence.seqno;
         if((completion ? completion : &local)->isFault())++faults_;
+        if(completion && completion->isFault() &&
+            completion->jsHeadRead == kIOReturnSuccess) {
+            NativeMaliJobHeader header{};
+            completion->headWritebackRead = bo_.readJobWriteback(completion->jsHead, &header);
+            if(completion->headWritebackRead == kIOReturnSuccess) {
+                completion->headJobType = header.type;
+                completion->headJobIndex = header.index;
+                completion->headExceptionStatus = header.exceptionStatus;
+                completion->headFirstIncompleteTask = header.firstIncompleteTask;
+                completion->headFaultPointer = header.faultPointer;
+            }
+        }
     }
     return result;
 }

@@ -48,6 +48,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+struct NativeMaliJobHeader;
+
 /* Live objects per client. The table is fixed storage; alloc() reports
  * kIOReturnNoResources past it rather than growing. */
 enum : size_t { NativeMaliBoTableCapacity = 64 };
@@ -135,6 +137,9 @@ public:
      * that the address is one this client actually mapped. */
     bool covers(uint64_t start, uint64_t bytes) const;
     IOReturn readMapped(uint64_t address, void *output, size_t bytes) const;
+    // Sample a retired slot's reported head. Only owned writable BOs can
+    // supply device writeback. The caller must have reaped the job first.
+    IOReturn readJobWriteback(uint64_t address, NativeMaliJobHeader *header);
     IOReturn maintainMapped(bool forDevice);
     bool mapped(uint64_t handle) const;
     bool coherent() const { return coherent_; }

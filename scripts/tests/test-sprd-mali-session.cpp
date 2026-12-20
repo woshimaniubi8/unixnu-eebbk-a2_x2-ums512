@@ -94,8 +94,14 @@ public:
     unsigned clean=0,invalidate=0;
     const void *watch=nullptr;
     unsigned watchClean=0,watchInvalidate=0;
+    uint64_t lastInvalidateAddress=0;
+    size_t lastInvalidateBytes=0;
     bool failNextInvalidate=false;
     IOReturn maintainPhysical(uint64_t physical,size_t bytes,NativeMaliCacheOperation op) override {
+        if(op==NativeMaliCacheInvalidate) {
+            lastInvalidateAddress=physical;
+            lastInvalidateBytes=bytes;
+        }
         return maintain(reinterpret_cast<void *>(physical),bytes,op);
     }
     IOReturn maintain(void *address,size_t,NativeMaliCacheOperation op) override {
@@ -209,6 +215,7 @@ int main() {
     assert(a->getParam(param,&paramReply)==kIOReturnBadArgument);
     NativeMaliAbiBoAlloc req{0x10000};NativeMaliAbiBoAllocReply bo{};
     assert(a->allocBo(req,&bo)==0);
+    const uint64_t jobPhysical=buffers.lastPhysical;
     NativeMaliAbiBoMap map{bo.handle,0x1000000,3,0};NativeMaliAbiBoMapReply mapped{};
     assert(a->mapBo(map,&mapped)==0);
     assert(NativeMaliAbiValidate::boMap({bo.handle,0x1200000,7,0},0x10000)==0);
@@ -309,6 +316,7 @@ int main() {
     assert(fault.exception()==0x58 && fault.isFault());
     assert(fault.jsHeadRead==kIOReturnSuccess && fault.jsHead==0x201000000ULL);
     assert(fault.jsTailRead==kIOReturnSuccess && fault.jsTail==0x301000100ULL);
+    assert(fault.headWritebackRead==kIOReturnBadArgument);
     assert(regs.data[JOB_INT_RAWSTAT/4]==JOB_INT_MASK_DONE(2));
     assert(a->waitFence(wait)==kIOReturnIOError && cache.invalidate==5);
     NativeMaliAbiStatus status{};
@@ -329,6 +337,45 @@ int main() {
     regs.failedRead=UINT32_MAX;
     regs.data[JOB_INT_RAWSTAT/4]=0;
     puts("PASS: job error captures 64-bit slot pointers before ACK; diagnostic read failure preserves the error.");
+
+    // Start a fresh test job on JS1. HEAD advances to job 2 on a different
+    // page, so the writeback must come from that page, not the submitted head.
+    assert(jobs.clearFault(1)==kIOReturnSuccess);
+    regs.completeOnStart=false;
+    writeHeader(NativeMaliJobTiler,0x1001040);
+    next={}; next.type=NativeMaliJobIndexedVertex; next.index=2;
+    NativeMaliJobChain::packHeader(cpu+0x1040,next);
+    assert(a->submit(submit,&reply)==kIOReturnSuccess);
+    wait={reply.fence,0};
+    assert(a->waitFence(wait,&fault)==kIOReturnTimeout && cache.invalidate==5);
+    next.exceptionStatus=0x58; next.firstIncompleteTask=13;
+    next.faultPointer=0x1234567890ULL;
+    NativeMaliJobChain::packHeader(cpu+0x1040,next);
+    regs.data[JS_STATUS(1)/4]=0x58;
+    regs.data[JS_HEAD_LO(1)/4]=0x1001040;
+    regs.data[JOB_INT_RAWSTAT/4]=JOB_INT_MASK_ERR(1);
+    assert(a->waitFence(wait,&fault)==kIOReturnIOError && cache.invalidate==6);
+    assert(fault.headWritebackRead==kIOReturnSuccess);
+    assert(fault.headJobType==NativeMaliJobIndexedVertex && fault.headJobIndex==2);
+    assert(fault.headExceptionStatus==0x58 && fault.headFirstIncompleteTask==13);
+    assert(fault.headFaultPointer==0x1234567890ULL);
+    assert(cache.lastInvalidateAddress==jobPhysical+0x1000 && cache.lastInvalidateBytes==0x1000);
+    assert(a->waitFence(wait,&fault)==kIOReturnIOError && cache.invalidate==6);
+    assert(fault.headWritebackRead==kIOReturnNotReady);
+    assert(jobs.clearFault(1)==kIOReturnSuccess);
+    writeHeader(NativeMaliJobTiler);
+    assert(a->submit(submit,&reply)==kIOReturnSuccess);
+    regs.data[JS_STATUS(1)/4]=0x58;
+    regs.data[JS_HEAD_LO(1)/4]=0x1000000;
+    regs.data[JOB_INT_RAWSTAT/4]=JOB_INT_MASK_ERR(1);
+    cache.failNextInvalidate=true;
+    wait={reply.fence,0};
+    assert(a->waitFence(wait,&fault)==kIOReturnIOError && cache.invalidate==7);
+    assert(fault.headWritebackRead==kIOReturnIOError && !fault.headExceptionStatus);
+    assert(fault.exception()==0x58 && jobs.faulted(1) && !jobs.outstanding(1));
+    assert(a->waitFence(wait)==kIOReturnIOError && cache.invalidate==7);
+    puts("PASS: error writeback samples the mapped hardware head page once and preserves the failed fence.");
+
     assert(a->freeBo(free)==0);
     assert(a->releaseAll()==0 && b->releaseAll()==0);
 

@@ -167,6 +167,14 @@ struct NativeMaliJobCompletion {
     uint64_t jsTail = 0;
     IOReturn jsHeadRead = kIOReturnNotReady;
     IOReturn jsTailRead = kIOReturnNotReady;
+    // Optional CPU observation of the descriptor at jsHead, after reaping.
+    // The hardware need not have written a status or fault pointer there.
+    IOReturn headWritebackRead = kIOReturnNotReady;
+    uint32_t headJobType = 0;
+    uint32_t headJobIndex = 0;
+    uint32_t headExceptionStatus = 0;
+    uint32_t headFirstIncompleteTask = 0;
+    uint64_t headFaultPointer = 0;
 
     uint32_t exception() const { return jsStatus & 0xFF; }
     /* panfrost_exception_is_fault(): everything above MAX_NON_FAULT (0x3f) is

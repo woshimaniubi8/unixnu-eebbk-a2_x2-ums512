@@ -2,6 +2,7 @@
 /* The client's BO state machine; the rules and their sources are in
  * NativeMaliBoTable.h. */
 #include "NativeMaliBoTable.h"
+#include "NativeMaliJob.h"
 #include <string.h>
 
 NativeMaliBoTable::~NativeMaliBoTable()
@@ -353,6 +354,33 @@ IOReturn NativeMaliBoTable::readMapped(uint64_t address, void *output, size_t by
             memcpy(output, static_cast<const uint8_t *>(slot.memory.cpu()) + offset, bytes);
             return kIOReturnSuccess;
         }
+    }
+    return kIOReturnBadArgument;
+}
+
+IOReturn NativeMaliBoTable::readJobWriteback(uint64_t address,
+    NativeMaliJobHeader *header)
+{
+    if(!open_ || !header || !address || address % NativeMaliJobChain::SlotBytes)
+        return kIOReturnBadArgument;
+
+    for(auto &slot : slot_) {
+        if(!slot.live || !slot.mapped || address < slot.memory.iova())continue;
+        const uint64_t offset = address - slot.memory.iova();
+        if(offset >= slot.memory.bytes() ||
+            NativeMaliJobChain::HeaderBytes > slot.memory.bytes() - offset)continue;
+        if(slot.imported || !(slot.permissions & NativeMaliBoWrite))
+            return kIOReturnUnsupported;
+
+        // The aligned job header is contained in one page. Do not touch the
+        // other BOs or perform a clean that could hide the GPU writeback.
+        const size_t page = offset & ~uint64_t(NativeMaliVmGranule - 1);
+        const IOReturn result = slot.memory.invalidateForCpu(page, NativeMaliVmGranule);
+        if(result != kIOReturnSuccess)return result;
+        alignas(uint32_t) uint8_t packed[NativeMaliJobChain::HeaderBytes];
+        memcpy(packed, static_cast<const uint8_t *>(slot.memory.cpu()) + offset,
+            sizeof(packed));
+        return NativeMaliJobChain::unpackHeader(packed, header);
     }
     return kIOReturnBadArgument;
 }

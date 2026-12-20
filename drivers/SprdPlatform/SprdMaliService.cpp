@@ -639,6 +639,14 @@ IOReturn NativeSprdMaliUserClient::action(OSObject *target,void *,
                         s->as, processName, reply.fence, request.job_chain,
                         completion.jsHeadRead, completion.jsHead,
                         completion.jsTailRead, completion.jsTail);
+                    if(completion.headWritebackRead == kIOReturnSuccess)
+                        IOLog("M188 mali: slot head writeback fence=0x%llx type=%u index=%u exception_status=0x%x first_incomplete=%u fault_pointer=0x%llx\n",
+                            reply.fence, completion.headJobType, completion.headJobIndex,
+                            completion.headExceptionStatus, completion.headFirstIncompleteTask,
+                            completion.headFaultPointer);
+                    else
+                        IOLog("M188 mali: slot head writeback unavailable fence=0x%llx read=0x%x\n",
+                            reply.fence, completion.headWritebackRead);
                 }
             } else if(reports++<16)
                 IOLog("M188 mali: shared completion as=%u fence=0x%llx result=0x%x\n",
