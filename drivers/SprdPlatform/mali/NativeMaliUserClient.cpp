@@ -563,6 +563,11 @@ IOReturn NativeMaliUserClient::dispatch(uint32_t method, const void *input,
                         header.firstIncompleteTask,
                         static_cast<unsigned long long>(header.faultPointer),
                         static_cast<unsigned long long>(header.next));
+                    const uint32_t *raw = reinterpret_cast<const uint32_t *>(packed);
+                    IOLog("M188 mali: fault job raw0 %08x %08x %08x %08x %08x %08x %08x %08x\n",
+                        raw[0], raw[1], raw[2], raw[3], raw[4], raw[5], raw[6], raw[7]);
+                    IOLog("M188 mali: fault job raw1 %08x %08x %08x %08x %08x %08x %08x %08x\n",
+                        raw[8], raw[9], raw[10], raw[11], raw[12], raw[13], raw[14], raw[15]);
                     uint8_t sample[64] = {};
                     const IOReturn sampleRead = bo_.readMapped(header.faultPointer, sample, sizeof(sample));
                     IOLog("M188 mali: fault pointer covers=%d read=0x%x\n",
