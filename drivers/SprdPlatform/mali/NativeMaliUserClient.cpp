@@ -5,6 +5,8 @@
 #include "SprdMaliJobRouting.h"
 #include <string.h>
 
+extern "C" void proc_selfname(char *buffer,int size);
+
 namespace {
 
 uint32_t lower32(uint64_t value)
@@ -380,8 +382,10 @@ IOReturn NativeMaliUserClient::submit(const NativeMaliAbiSubmit &request,
     submitted_[slot] = fence.seqno;
     nextSlot_ = (slot + 1) % NativeMaliJobSlotCount;
     reply->fence = NativeMaliAbiValidate::packFence(fence.js, fence.seqno);
-    IOLog("M188 mali: submit ok slot=%u seq=%u chain=0x%llx\n",
-        slot, fence.seqno, static_cast<unsigned long long>(request.job_chain));
+    char processName[17] = {};
+    proc_selfname(processName, sizeof(processName));
+    IOLog("M188 mali: submit ok slot=%u seq=%u chain=0x%llx client=%s\n",
+        slot, fence.seqno, static_cast<unsigned long long>(request.job_chain), processName);
     return kIOReturnSuccess;
 }
 
@@ -553,12 +557,25 @@ IOReturn NativeMaliUserClient::dispatch(uint32_t method, const void *input,
             alignas(64) uint8_t packed[64] = {};
             if(bo_.readMapped(completion.jsHead, packed, sizeof(packed)) == kIOReturnSuccess) {
                 NativeMaliJobHeader header{};
-                if(NativeMaliJobChain::unpackHeader(packed, &header) == kIOReturnSuccess)
+                if(NativeMaliJobChain::unpackHeader(packed, &header) == kIOReturnSuccess) {
                     IOLog("M188 mali: fault job header type=%u index=%u exception_status=0x%x first_incomplete=%u fault_pointer=0x%llx next=0x%llx\n",
                         header.type, header.index, header.exceptionStatus,
                         header.firstIncompleteTask,
                         static_cast<unsigned long long>(header.faultPointer),
                         static_cast<unsigned long long>(header.next));
+                    uint8_t sample[64] = {};
+                    const IOReturn sampleRead = bo_.readMapped(header.faultPointer, sample, sizeof(sample));
+                    IOLog("M188 mali: fault pointer covers=%d read=0x%x\n",
+                        bo_.covers(header.faultPointer, 1) ? 1 : 0, sampleRead);
+                    if(sampleRead == kIOReturnSuccess) {
+                        const uint64_t *words = reinterpret_cast<const uint64_t *>(sample);
+                        IOLog("M188 mali: fault pointer words %llx %llx %llx %llx\n",
+                            static_cast<unsigned long long>(words[0]),
+                            static_cast<unsigned long long>(words[1]),
+                            static_cast<unsigned long long>(words[2]),
+                            static_cast<unsigned long long>(words[3]));
+                    }
+                }
             }
         }
         return result;
