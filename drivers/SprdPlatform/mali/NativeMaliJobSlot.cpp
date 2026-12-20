@@ -3,6 +3,7 @@
  * in NativeMaliJobSlot.h. */
 #include "NativeMaliJobSlot.h"
 #include "NativeMaliRegs.h"
+#include "NativeMaliFault.h"
 #include <IOKit/IOLib.h>
 
 IOReturn NativeMaliJobSlot::prepare(NativeMaliRegisterTarget *registers,
@@ -186,12 +187,19 @@ IOReturn NativeMaliJobSlot::waitForCompletion(uint32_t js,
          * reset path to call yet, so the slot is latched instead. */
         result = registers_->read32(JS_STATUS(js), &completion->jsStatus);
         if(result != kIOReturnSuccess)return result;
+        IOLog("M188 mali: job wait error detail js=%u js_status=0x%x exception=%s\n",
+            js, completion->jsStatus, NativeMaliFault::exceptionName(completion->exception()));
         /* Panfrost reports both addresses on job errors. Observe them before
          * acknowledging ERR and keep read errors separate from fence reaping. */
         completion->jsHeadRead = readErrorAddress(JS_HEAD_LO(js), JS_HEAD_HI(js),
             completion->jsHead);
         completion->jsTailRead = readErrorAddress(JS_TAIL_LO(js), JS_TAIL_HI(js),
             completion->jsTail);
+        IOLog("M188 mali: job wait error addr js=%u head_read=0x%x head=0x%llx tail_read=0x%x tail=0x%llx\n",
+            js, completion->jsHeadRead,
+            static_cast<unsigned long long>(completion->jsHead),
+            completion->jsTailRead,
+            static_cast<unsigned long long>(completion->jsTail));
         result = registers_->write32(JS_COMMAND_NEXT(js), JS_COMMAND_NOP);
         if(result != kIOReturnSuccess)return result;
         result = registers_->write32(JOB_INT_CLEAR, status & (doneBit | errorBit));
