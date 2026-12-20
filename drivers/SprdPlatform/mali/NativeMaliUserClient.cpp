@@ -357,8 +357,10 @@ IOReturn NativeMaliUserClient::submit(const NativeMaliAbiSubmit &request,
     return kIOReturnSuccess;
 }
 
-IOReturn NativeMaliUserClient::waitFence(const NativeMaliAbiWaitFence &request)
+IOReturn NativeMaliUserClient::waitFence(const NativeMaliAbiWaitFence &request,
+    NativeMaliJobCompletion *completion)
 {
+    if(completion)*completion = NativeMaliJobCompletion{};
     if(!open_)return kIOReturnNotReady;
     const IOReturn result = NativeMaliAbiValidate::waitFence(request);
     if(result != kIOReturnSuccess)return result;
@@ -366,7 +368,7 @@ IOReturn NativeMaliUserClient::waitFence(const NativeMaliAbiWaitFence &request)
         NativeMaliAbiValidate::fenceSlot(request.fence),
         NativeMaliAbiValidate::fenceSeqno(request.fence)};
     if(request.timeout_ns>1000000000ULL)return kIOReturnBadArgument;
-    return waitForFence(fence, request.timeout_ns, nullptr);
+    return waitForFence(fence, request.timeout_ns, completion);
 }
 
 IOReturn NativeMaliUserClient::status(NativeMaliAbiStatus *reply)

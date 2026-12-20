@@ -602,12 +602,33 @@ IOReturn NativeSprdMaliUserClient::action(OSObject *target,void *,
             NativeMaliAbiSubmit request{};
             memcpy(&request,args->structureInput,sizeof(request));
             NativeMaliAbiSubmitReply reply{};
-            result=s->core.submit(request,&reply);
-            if(result==kIOReturnSuccess)
-                result=s->core.waitFence({reply.fence,UINT64_C(1000000000)});
+            NativeMaliJobCompletion completion{};
+            const IOReturn submitResult=s->core.submit(request,&reply);
+            IOReturn waitResult=submitResult;
+            if(submitResult==kIOReturnSuccess)
+                waitResult=s->core.waitFence(
+                    {reply.fence,UINT64_C(1000000000)},&completion);
+            result=waitResult;
             if(result==kIOReturnSuccess)memcpy(args->structureOutput,&reply,sizeof(reply));
             static uint32_t reports;
-            if(reports++<16 || result!=kIOReturnSuccess)
+            if(result!=kIOReturnSuccess) {
+                const uint32_t js=NativeMaliAbiValidate::fenceSlot(reply.fence);
+                const bool jsError=reply.fence!=0 &&
+                    (completion.rawStatus & JOB_INT_MASK_ERR(js))!=0;
+                NativeMaliGpuFault gpuFault{};
+                NativeMaliMmuFault mmuFault{};
+                const IOReturn gpuFaultRead=jsError ? core_.readFault(&gpuFault)
+                    : kIOReturnNotReady;
+                const IOReturn mmuFaultRead=jsError ? mmu_.readFault(s->as,&mmuFault)
+                    : kIOReturnNotReady;
+                IOLog("M188 mali: shared failure as=%u submit=0x%x wait=0x%x fence=0x%llx js=%u seq=%u raw=0x%x js_status=0x%x exception=%s gpu_read=0x%x gpu_status=0x%x gpu_address=0x%llx mmu_read=0x%x mmu_status=0x%x mmu_address=0x%llx\n",
+                    s->as,submitResult,waitResult,reply.fence,js,
+                    NativeMaliAbiValidate::fenceSeqno(reply.fence),
+                    completion.rawStatus,completion.jsStatus,
+                    jsError ? NativeMaliFault::exceptionName(completion.exception()) : "n/a",
+                    gpuFaultRead,gpuFault.status,gpuFault.address(),
+                    mmuFaultRead,mmuFault.status,mmuFault.address());
+            } else if(reports++<16)
                 IOLog("M188 mali: shared completion as=%u fence=0x%llx result=0x%x\n",
                     s->as,reply.fence,result);
         }
