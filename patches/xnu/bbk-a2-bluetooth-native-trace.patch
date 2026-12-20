@@ -35,7 +35,7 @@ diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
 diff --git a/bsd/kern/sys_generic.c b/bsd/kern/sys_generic.c
 --- a/bsd/kern/sys_generic.c
 +++ b/bsd/kern/sys_generic.c
-@@ -696,9 +696,106 @@
+@@ -696,9 +696,108 @@
  	return writev_internal(p, fd, uio, flags, puguard, retval);
  }
  
@@ -98,7 +98,8 @@ diff --git a/bsd/kern/sys_generic.c b/bsd/kern/sys_generic.c
 +static void
 +bbk_backboard_pbc_trace(struct proc *p, int fd, user_addr_t address, user_size_t size)
 +{
-+	if (fd != 2 || size == 0 || strcmp(proc_best_name(p), "backboardd") != 0) {
++	if (fd != 2 || size == 0 || (strcmp(proc_best_name(p), "backboardd") != 0 &&
++	    strstr(proc_best_name(p), "WidgetRenderer") == NULL)) {
 +		return;
 +	}
 +	char text[256] = {0};
@@ -110,7 +111,8 @@ diff --git a/bsd/kern/sys_generic.c b/bsd/kern/sys_generic.c
 +static void
 +bbk_backboard_pbc_tracev(struct proc *p, int fd, struct uio *uio, int iovcnt)
 +{
-+	if (fd != 2 || strcmp(proc_best_name(p), "backboardd") != 0) {
++	if (fd != 2 || (strcmp(proc_best_name(p), "backboardd") != 0 &&
++	    strstr(proc_best_name(p), "WidgetRenderer") == NULL)) {
 +		return;
 +	}
 +	char text[256] = {0};
@@ -142,14 +144,15 @@ diff --git a/bsd/kern/sys_generic.c b/bsd/kern/sys_generic.c
  	return write_internal(p, uap->fd, uap->cbuf, uap->nbyte, (off_t)-1, 0,
  	           NULL, retval);
  }
-@@ -781,6 +819,20 @@
+@@ -781,6 +819,21 @@
  
  	if (error) {
  		goto out;
 +	}
 +
 +	/* fprintf/fwrite may use either scalar write or writev. UIO is validated. */
-+	if (fd == 2 && strcmp(proc_best_name(p), "backboardd") == 0) {
++	if (fd == 2 && (strcmp(proc_best_name(p), "backboardd") == 0 ||
++	    strstr(proc_best_name(p), "WidgetRenderer") != NULL)) {
 +		bbk_backboard_pbc_tracev(p, fd, uio, iovcnt);
 +	}
 +	if ((fd == 1 || fd == 2) && strcmp(proc_best_name(p), "bluetoothd") == 0) {
