@@ -35,7 +35,7 @@ diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
 diff --git a/bsd/kern/sys_generic.c b/bsd/kern/sys_generic.c
 --- a/bsd/kern/sys_generic.c
 +++ b/bsd/kern/sys_generic.c
-@@ -696,9 +696,105 @@
+@@ -696,9 +696,106 @@
  	return writev_internal(p, fd, uio, flags, puguard, retval);
  }
  
@@ -142,7 +142,7 @@ diff --git a/bsd/kern/sys_generic.c b/bsd/kern/sys_generic.c
  	return write_internal(p, uap->fd, uap->cbuf, uap->nbyte, (off_t)-1, 0,
  	           NULL, retval);
  }
-@@ -781,6 +818,20 @@
+@@ -781,6 +819,20 @@
  
  	if (error) {
  		goto out;
