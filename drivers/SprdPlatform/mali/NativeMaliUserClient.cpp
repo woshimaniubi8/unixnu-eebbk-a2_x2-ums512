@@ -549,6 +549,7 @@ IOReturn NativeMaliUserClient::dispatch(uint32_t method, const void *input,
         return kIOReturnSuccess;
     }
     case NativeMaliMethodWaitFence: {
+        IOLog("M188 mali: dispatch WaitFence enter\n");
         NativeMaliAbiWaitFence request{};
         memcpy(&request, input, sizeof(request));
         NativeMaliJobCompletion completion{};
