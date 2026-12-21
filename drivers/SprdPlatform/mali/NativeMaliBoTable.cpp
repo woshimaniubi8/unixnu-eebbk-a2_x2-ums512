@@ -130,8 +130,15 @@ IOReturn NativeMaliBoTable::create(uint64_t bytes, uint64_t address,
     IOReturn result = NativeMaliAbiValidate::boAlloc({bytes}, maxBytes_);
     if(result != kIOReturnSuccess)return result;
 
+    IOLog("M188 mali: BO create stage=entry bytes=%llu live=%zu\n",
+        (unsigned long long)bytes, live_);
+
     Slot *slot = freeSlot();
-    if(!slot)return kIOReturnNoResources;
+    if(!slot) {
+        IOLog("M188 mali: BO create stage=noslot bytes=%llu live=%zu\n",
+            (unsigned long long)bytes, live_);
+        return kIOReturnNoResources;
+    }
 
     result = address ? slot->memory.prepareUser(source_,address,
         static_cast<size_t>(bytes),coherent_,maintainer_)
@@ -154,6 +161,9 @@ IOReturn NativeMaliBoTable::create(uint64_t bytes, uint64_t address,
     index_.insert(handle, static_cast<uint32_t>(slot - slot_));
     ++live_;
     reply->handle = handle;
+    IOLog("M188 mali: BO create stage=ok bytes=%llu live=%zu handle=%llu mapped=%d cpuMapped=%d\n",
+        (unsigned long long)bytes, live_, (unsigned long long)handle,
+        slot->mapped ? 1 : 0, slot->cpuMapped ? 1 : 0);
     return kIOReturnSuccess;
 }
 
@@ -195,6 +205,9 @@ IOReturn NativeMaliBoTable::freeBo(const NativeMaliAbiBoFree &request)
     IOReturn result = NativeMaliAbiValidate::boFree(request);
     if(result != kIOReturnSuccess)return result;
 
+    IOLog("M188 mali: BO free stage=entry handle=%llu live=%zu\n",
+        (unsigned long long)request.handle, live_);
+
     Slot *slot = find(request.handle);
     if(!slot)return kIOReturnBadArgument;
     /* The wrapper still has this memory mapped; freeing it now would leave the
@@ -215,6 +228,8 @@ IOReturn NativeMaliBoTable::freeBo(const NativeMaliAbiBoFree &request)
     if(result != kIOReturnSuccess)return result;
 
     clear(*slot);
+    IOLog("M188 mali: BO free stage=ok handle=%llu live=%zu\n",
+        (unsigned long long)request.handle, live_);
     return kIOReturnSuccess;
 }
 

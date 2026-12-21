@@ -401,9 +401,34 @@ IOReturn NativeMaliUserClient::waitFence(const NativeMaliAbiWaitFence &request,
         NativeMaliAbiValidate::fenceSeqno(request.fence)};
     if(request.timeout_ns>1000000000ULL)return kIOReturnBadArgument;
     const IOReturn waited = waitForFence(fence, request.timeout_ns, completion);
-    if(waited != kIOReturnSuccess)
+    if(waited != kIOReturnSuccess) {
         IOLog("M188 mali: user waitFence result=0x%x fence=0x%llx\n",
             waited, static_cast<unsigned long long>(request.fence));
+        if(completion) {
+            IOLog("M188 mali: user waitFence completion raw=0x%x jsStatus=0x%x exc=%u isFault=%d jsHead=0x%llx\n",
+                completion->rawStatus, completion->jsStatus, completion->exception(),
+                completion->isFault() ? 1 : 0,
+                static_cast<unsigned long long>(completion->jsHead));
+            if(completion->isFault()) {
+                alignas(64) uint8_t packed[64] = {};
+                if(bo_.readMapped(completion->jsHead, packed, sizeof(packed)) == kIOReturnSuccess) {
+                    NativeMaliJobHeader header{};
+                    if(NativeMaliJobChain::unpackHeader(packed, &header) == kIOReturnSuccess) {
+                        IOLog("M188 mali: wf fault job header type=%u index=%u exception_status=0x%x first_incomplete=%u fault_pointer=0x%llx next=0x%llx\n",
+                            header.type, header.index, header.exceptionStatus,
+                            header.firstIncompleteTask,
+                            static_cast<unsigned long long>(header.faultPointer),
+                            static_cast<unsigned long long>(header.next));
+                        const uint32_t *raw = reinterpret_cast<const uint32_t *>(packed);
+                        IOLog("M188 mali: wf fault job raw0 %08x %08x %08x %08x %08x %08x %08x %08x\n",
+                            raw[0], raw[1], raw[2], raw[3], raw[4], raw[5], raw[6], raw[7]);
+                        IOLog("M188 mali: wf fault job raw1 %08x %08x %08x %08x %08x %08x %08x %08x\n",
+                            raw[8], raw[9], raw[10], raw[11], raw[12], raw[13], raw[14], raw[15]);
+                    }
+                }
+            }
+        }
+    }
     return waited;
 }
 
