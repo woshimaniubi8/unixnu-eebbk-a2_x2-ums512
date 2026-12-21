@@ -128,7 +128,11 @@ IOReturn NativeMaliBoTable::create(uint64_t bytes, uint64_t address,
     if(!open_)return kIOReturnNotReady;
 
     IOReturn result = NativeMaliAbiValidate::boAlloc({bytes}, maxBytes_);
-    if(result != kIOReturnSuccess)return result;
+    if(result != kIOReturnSuccess) {
+        IOLog("M188 mali: BO create stage=validate-fail bytes=%llu maxBytes=%llu result=0x%x live=%zu\n",
+            (unsigned long long)bytes, (unsigned long long)maxBytes_, result, live_);
+        return result;
+    }
 
     IOLog("M188 mali: BO create stage=entry bytes=%llu live=%zu\n",
         (unsigned long long)bytes, live_);
@@ -143,7 +147,11 @@ IOReturn NativeMaliBoTable::create(uint64_t bytes, uint64_t address,
     result = address ? slot->memory.prepareUser(source_,address,
         static_cast<size_t>(bytes),coherent_,maintainer_)
         : slot->memory.prepare(source_,static_cast<size_t>(bytes),coherent_,maintainer_);
-    if(result != kIOReturnSuccess)return result;
+    if(result != kIOReturnSuccess) {
+        IOLog("M188 mali: BO create stage=prepare-fail bytes=%llu result=0x%x live=%zu\n",
+            (unsigned long long)bytes, result, live_);
+        return result;
+    }
 
     /* Monotonic, never 0: a stale handle cannot name a later object. */
     uint64_t handle = nextHandle_++;
