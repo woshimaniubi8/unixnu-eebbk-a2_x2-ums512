@@ -11,6 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <stdio.h>
 
 #define NM_BOS 64
 #define NM_SYNCS 256
@@ -120,25 +121,32 @@ static uint64_t allocate_va(struct connection *c,uint64_t bytes)
     }
     return 0;
 }
+static void vgpu_bo_fail(const char *op, const char *stage, struct connection *c, uint64_t bytes, int r)
+{
+    unsigned live=0;
+    for(unsigned i=0;i<NM_BOS;i++)if(c->bos[i].id)live++;
+    fprintf(stderr,"VGPU-BOFAIL op=%s stage=%s live=%u bytes=%llu r=%d\n",op,stage,live,(unsigned long long)bytes,r);
+}
 static int create_bo(struct connection *c,struct vgpu_create_bo *a)
 {
     if(!a->size || a->pad || (a->flags&~(VGPU_BO_NOEXEC|VGPU_BO_WB_MMAP)))return -EINVAL;
-    if(!c->next_bo)return -ENOSPC;
+    if(!c->next_bo){vgpu_bo_fail("create","nextwrap",c,a->size,-ENOSPC);return -ENOSPC;}
     struct bo *b=NULL;
     for(unsigned i=0;i<NM_BOS;i++)if(!c->bos[i].id){b=&c->bos[i];break;}
-    if(!b)return -ENOSPC;
+    if(!b){vgpu_bo_fail("create","noslot",c,a->size,-ENOSPC);return -ENOSPC;}
     int r=drain(c);if(r)return r;
     uint64_t page=c->t->page_size;
     uint64_t bytes=((uint64_t)a->size+page-1)&~(page-1);
-    if(bytes>c->caps.max_bytes)return -E2BIG;
-    uint64_t va=allocate_va(c,bytes);if(!va)return -ENOSPC;
+    if(bytes>c->caps.max_bytes){vgpu_bo_fail("create","e2big",c,bytes,-E2BIG);return -E2BIG;}
+    uint64_t va=allocate_va(c,bytes);if(!va){vgpu_bo_fail("create","va",c,bytes,-ENOSPC);return -ENOSPC;}
     struct nm_alloc alloc={bytes};struct nm_handle h={0};
-    r=call(c,NM_ALLOC,&alloc,sizeof(alloc),&h,sizeof(h));if(r)return r;
-    if(!h.handle)return -EPROTO;
+    r=call(c,NM_ALLOC,&alloc,sizeof(alloc),&h,sizeof(h));if(r){vgpu_bo_fail("create","nm_alloc",c,bytes,r);return r;}
+    if(!h.handle){vgpu_bo_fail("create","nohandle",c,bytes,-EPROTO);return -EPROTO;}
     struct nm_map map={h.handle,va,3u|((a->flags&VGPU_BO_NOEXEC)?4u:0u),0};
     struct nm_va mapped={0};
     r=call(c,NM_MAP,&map,sizeof(map),&mapped,sizeof(mapped));
     if(r || mapped.va!=va) {
+        vgpu_bo_fail("create","map",c,bytes,r?r:-EPROTO);
         int release=call(c,NM_FREE,&h,sizeof(h),NULL,0);
         return r?r:(release?release:-EPROTO);
     }
@@ -163,26 +171,27 @@ static int import_surface(struct connection *c,struct vgpu_import_iosurface *a)
     if(!a->surface_id || a->handle || a->pad || a->offset || a->size ||
         a->bytes_per_row || a->pixel_format || a->width || a->height)return -EINVAL;
     if(!c->t->surface || !c->t->release_surface)return -ENOTSUP;
-    if(!c->next_bo)return -ENOSPC;
+    if(!c->next_bo){vgpu_bo_fail("import","nextwrap",c,a->surface_id,-ENOSPC);return -ENOSPC;}
     struct bo *b=NULL;
     for(unsigned i=0;i<NM_BOS;i++)if(!c->bos[i].id){b=&c->bos[i];break;}
-    if(!b)return -ENOSPC;
+    if(!b){vgpu_bo_fail("import","noslot",c,a->surface_id,-ENOSPC);return -ENOSPC;}
     int r=drain(c);if(r)return r;
     struct nm_surface_view surface={0};
-    r=c->t->surface(c->context,a->surface_id,a->plane,&surface);if(r)return r;
+    r=c->t->surface(c->context,a->surface_id,a->plane,&surface);if(r){vgpu_bo_fail("import","surface",c,0,r);return r;}
     uint64_t page=c->t->page_size;
     if(!surface.retained || !surface.address || (surface.address&(page-1)) ||
         !surface.bytes || (surface.bytes&(page-1)) || surface.bytes>c->caps.max_bytes ||
         surface.bytes>UINT64_MAX-surface.address || surface.in_page>=page ||
         !surface.plane_bytes || surface.plane_bytes>surface.bytes-surface.in_page ||
-        !surface.width || !surface.height || !surface.bytes_per_row){r=-EPROTO;goto failed;}
-    uint64_t va=allocate_va(c,surface.bytes);if(!va){r=-ENOSPC;goto failed;}
+        !surface.width || !surface.height || !surface.bytes_per_row){vgpu_bo_fail("import","bad",c,0,-EPROTO);r=-EPROTO;goto failed;}
+    uint64_t va=allocate_va(c,surface.bytes);if(!va){vgpu_bo_fail("import","va",c,surface.bytes,-ENOSPC);r=-ENOSPC;goto failed;}
     struct nm_import_user request={surface.address,surface.bytes,0,0};struct nm_handle h={0};
-    r=call(c,NM_IMPORT_USER,&request,sizeof(request),&h,sizeof(h));if(r)goto failed;
-    if(!h.handle){r=-EPROTO;goto failed;}
+    r=call(c,NM_IMPORT_USER,&request,sizeof(request),&h,sizeof(h));if(r){vgpu_bo_fail("import","nm_import",c,surface.bytes,r);goto failed;}
+    if(!h.handle){vgpu_bo_fail("import","nohandle",c,surface.bytes,-EPROTO);r=-EPROTO;goto failed;}
     struct nm_map mapping={h.handle,va,7,0};struct nm_va mapped={0};
     r=call(c,NM_MAP,&mapping,sizeof(mapping),&mapped,sizeof(mapped));
     if(r || mapped.va!=va){
+        vgpu_bo_fail("import","map",c,surface.bytes,r?r:-EPROTO);
         int release=call(c,NM_FREE,&h,sizeof(h),NULL,0);
         r=r?r:(release?release:-EPROTO);goto failed;
     }

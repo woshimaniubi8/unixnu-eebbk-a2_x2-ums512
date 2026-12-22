@@ -84,7 +84,7 @@ diff --git a/bsd/kern/sys_generic.c b/bsd/kern/sys_generic.c
 +	if (error != 0 || bytes == 0 || strnstr(text, "PBC ", bytes) == NULL) {
 +		return;
 +	}
-+	if (__atomic_fetch_add(&messages, 1u, __ATOMIC_RELAXED) >= 4096) {
++	if (__atomic_fetch_add(&messages, 1u, __ATOMIC_RELAXED) >= 65536) {
 +		return;
 +	}
 +	for (unsigned int i = 0; i < bytes; ++i) {
