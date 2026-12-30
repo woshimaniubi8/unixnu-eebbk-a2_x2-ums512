@@ -7,8 +7,14 @@ import subprocess
 
 
 def disassemble(path, symbol, objdump):
-    text = subprocess.check_output(
-        [objdump, "--disassemble-symbols=" + symbol, str(path)], text=True)
+    import shutil
+    tool = shutil.which(objdump) or shutil.which('llvm-objdump')
+    if not tool:
+        for cand in ('/opt/homebrew/opt/llvm/bin/llvm-objdump', '/usr/local/opt/llvm/bin/llvm-objdump'):
+            if Path(cand).exists():
+                tool = cand; break
+    cmd = [tool, '--disassemble-symbols=' + symbol, str(path)] if tool else ['xcrun', 'llvm-objdump', '--disassemble-symbols=' + symbol, str(path)]
+    text = subprocess.check_output(cmd, text=True)
     if "<" + symbol + ">:" not in text:
         raise ValueError("Missing compiled symbol: " + symbol)
     return text.lower()
