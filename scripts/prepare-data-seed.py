@@ -23,7 +23,8 @@ helper does the macOS side of that contract:
    files into the seed's ``/private/var/ngpu/preboot/<boot-manifest-hash>``
    tree (the source the kernel's cryptex union shows over /private/preboot)
    and pins the Data volume UUID to the value in the defconfig.
-5. ``hdiutil detach`` unmounts the OS volume again.
+5. Restore numeric ownership from the original var tree on owners-enabled
+   mounts, verify the result and detach the images.
 
 Pass the printed seed path to ``./unixnu build payload --data-ramdisk FILE``.
 The board file needs ``[payload] size_mib`` big enough for the kernel, the ADT
@@ -72,6 +73,9 @@ DATA_SKELETON = (
     'keybags', 'keybags/backup',
     'mobile/Library/Preferences', 'mobile/Library/Caches', 'mobile/Library/Logs',
     'mobile/Containers', 'mobile/Documents', 'mobile/Media', 'mobile/tmp',
+    'containers/Bundle', 'containers/Temp', 'mobile/Library/SpringBoard',
+    'mobile/Library/Caches/MappedImageCache/Session',
+    'mobile/Library/Caches/com.apple.springboard',
 )
 
 
@@ -230,16 +234,6 @@ def _watchdog_trust_module(cdhash):
             + bytes([2, 0, WATCHDOG_LAUNCH_CONSTRAINT_CATEGORY, 0]))
 
 
-def _lsd_interposer_trust_module(cdhash):
-    """Admit the lsd interposer so dyld may insert it into the platform lsd."""
-    if len(cdhash) != 20:
-        raise ValueError("lsd interposer CDHash must be 20 bytes")
-    identifier = uuid.uuid5(uuid.NAMESPACE_URL,
-                           "org.unixnu.bbk.lsd-interposer:" + cdhash.hex()).bytes
-    return (struct.pack("<I16sI", 2, identifier, 1) + cdhash
-            + bytes([2, 0, WATCHDOG_LAUNCH_CONSTRAINT_CATEGORY, 0]))
-
-
 def _metal_probe_trust_module(cdhash):
     """Admit the owner Mali probe so MACF lets the cached launchd job exec it."""
     if len(cdhash) != 20:
@@ -267,20 +261,15 @@ def build_trust_bundle(tree, device, output, signed_watchdogd=None):
     probe = Path(device) / "build/mali-user-probe/mali-user-probe" if device else None
     if probe is not None and probe.is_file():
         modules.insert(0, _metal_probe_trust_module(_cdhash(probe)))
-    interposer = Path(device) / "build/bbk-skip-mcm.dylib" if device else None
-    if interposer is not None and interposer.is_file():
-        modules.insert(0, _lsd_interposer_trust_module(_cdhash(interposer)))
-    launcher = Path(device) / "build/bbk-rbd-launcher" if device else None
-    if launcher is not None and launcher.is_file():
-        modules.insert(0, _lsd_interposer_trust_module(_cdhash(launcher)))
     bundle = _pack_trust_modules(modules)
     digest = hashlib.sha256(bundle).hexdigest()
-    allowed = board.get("payload", {}).get("trust_cache_sha256", [])
-    if allowed and digest not in allowed:
-        if os.environ.get("BBK_ALLOW_TRUST_DIGEST") == "1":
-            print(f"WARNING: unpinned trust bundle {digest} accepted for this experiment")
-        else:
-            raise SystemExit(f"trust bundle sha256 {digest} is not one of {allowed}")
+    allowed = board.get("payload", {}).get("trust_cache_sha256")
+    if (not isinstance(allowed, list) or not allowed
+            or any(not isinstance(pin, str) or not re.fullmatch(r"[0-9a-f]{64}", pin)
+                   for pin in allowed)):
+        raise SystemExit("board.toml [payload].trust_cache_sha256 must contain trusted SHA-256 pins")
+    if digest not in allowed:
+        raise SystemExit(f"trust bundle sha256 {digest} is not one of {allowed}")
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_bytes(bundle)
     print(f"trust bundle: {output} ({len(bundle)} bytes, sha256 {digest})")
@@ -351,79 +340,58 @@ def probe_mount_fstab_schema(mount_root):
             print("   ---")
 
 
-def seed_launchservices_defaults(tree, seed):
-    """Pre-create the LaunchServices first-boot files inside the seed.
+def populate_data_root(mount, device):
+    """The root of OwnerData is already /private/var on the device."""
+    for rel in DATA_SKELETON:
+        (mount / rel).mkdir(parents=True, exist_ok=True)
+    overrides = mount / "db/com.apple.xpc.launchd/disabled.plist"
+    overrides.parent.mkdir(parents=True, exist_ok=True)
+    policy = (device / "seed-overrides/disabled.plist").read_bytes()
+    if plistlib.loads(policy).get("com.apple.datamigrator"):
+        raise ValueError("DataMigrator must run on a fresh seed")
+    overrides.write_bytes(policy)
+    overrides.chmod(0o644)
+    for rel in ("private/var", "ngpu/daemons/com.bbk.late-mount.plist",
+                "mobile/Library/Preferences/com.apple.purplebuddy.plist"):
+        if (mount / rel).exists():
+            raise ValueError(f"unexpected first-boot state in OwnerData: {rel}")
 
-    lsd builds these while seeding and its MobileInstallation syncup never
-    finishes on this port, so every LaunchServices client waits for the
-    database forever.  An empty but valid pair lets
-    -[LSDatabaseBuilder createAndSeedLocalDatabase:] take its already-seeded
-    path instead of entering the syncup that hangs.
-    """
-    mount = seed.parent / "seed-lsd-mount"
-    run(["hdiutil", "detach", str(mount), "-force"], tree, check=False)
-    if mount.exists():
-        shutil.rmtree(mount, ignore_errors=True)
-    mount.mkdir(parents=True, exist_ok=True)
-    run(["hdiutil", "attach", "-nobrowse", "-readwrite", "-noverify",
-         "-mountpoint", str(mount), str(seed)], tree)
-    try:
-        # The original usermanagerd needs the Data skeleton before it can
-        # create the system/default/persona records (UniXNU's own offline
-        # fixture does the same); an almost empty Data volume leaves keybagd
-        # in MKB_INIT and every user-domain service launch fails.
-        for rel in DATA_SKELETON:
-            (mount / "private/var" / rel).mkdir(parents=True, exist_ok=True)
-        # keybagd opens /private/var/keybags/systembag.kb before it can finish
-        # MKB_INIT; UniXNU's own fixture seeds an empty development keybag
-        # state so the daemon creates the keybag itself.
-        keybag = mount / "private/var/keybags/systembag.kb"
-        if not keybag.exists():
-            keybag.write_bytes(plistlib.dumps({}, fmt=plistlib.FMT_BINARY))
-        target = mount / "private/var/db/lsd"
-        target.mkdir(parents=True, exist_ok=True)
-        for name in ("com.apple.lsdidentifiers.plist", "com.apple.lsdschemes.plist"):
-            (target / name).write_bytes(plistlib.dumps({}, fmt=plistlib.FMT_BINARY))
-        for child in sorted(target.iterdir()):
-            print(f"seed lsd default: {child.relative_to(mount)}", flush=True)
-        interposer = Path(__file__).resolve().parents[1] / "build/bbk-skip-mcm.dylib"
-        if interposer.is_file():
-            libdir = mount / "usr/lib"
-            libdir.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(interposer, libdir / "bbk-skip-mcm.dylib")
-            print(f"seed lsd MCM interposer: {libdir / 'bbk-skip-mcm.dylib'}", flush=True)
-        else:
-            print(f"warning: lsd MCM interposer not built: {interposer}", file=sys.stderr)
-        # Optional: a LaunchServices database taken from an activated iPad.
-        # lsd then starts with a finished store instead of building one from an
-        # almost empty Data volume, which is the step that never completes here.
-        ls_cache = Path(__file__).resolve().parents[1] / "build/ls-cache"
-        if ls_cache.is_dir():
-            targets = (mount / "db/lsd",
-                       mount / "mobile/Library/Caches/com.apple.LaunchServices")
-            copied = 0
-            for target in targets:
-                target.mkdir(parents=True, exist_ok=True)
-                for item in sorted(ls_cache.iterdir()):
-                    if not item.is_file():
-                        continue
-                    shutil.copyfile(item, target / item.name)
-                    copied += 1
-                    print(f"seed LaunchServices cache: {target / item.name}", flush=True)
-            print(f"seed LaunchServices cache files: {copied}", flush=True)
-        else:
-            print(f"note: no LaunchServices cache staged at {ls_cache}", flush=True)
-        launcher = Path(__file__).resolve().parents[1] / "build/bbk-rbd-launcher"
-        if launcher.is_file():
-            ngpu = mount / "private/var/ngpu"
-            ngpu.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(launcher, ngpu / "rbd-launcher")
-            (ngpu / "rbd-launcher").chmod(0o755)
-            print(f"seed runningboardd launcher: {ngpu / 'rbd-launcher'}", flush=True)
-        else:
-            print(f"warning: runningboardd launcher not built: {launcher}", file=sys.stderr)
-    finally:
-        run(["hdiutil", "detach", str(mount)], tree, check=False)
+
+def finish_data_seed(tree, seed, os_mount):
+    mount = seed.parent / "seed-final-mount"
+    mount.mkdir(exist_ok=True)
+    if mount.is_symlink() or any(mount.iterdir()):
+        raise ValueError(f"need an empty, local mount point: {mount}")
+    for owners in ("off", "on"):
+        run(["hdiutil", "attach", "-nobrowse", "-readwrite", "-owners", owners,
+             "-mountpoint", str(mount), str(seed)], tree)
+        try:
+            if not os.path.ismount(mount):
+                raise RuntimeError(f"OwnerData is not mounted at {mount}")
+            if owners == "off":
+                populate_data_root(mount, Path(__file__).resolve().parents[1])
+                continue
+            # Ownership is meaningful only on a mount with owners enabled.
+            # Do not traverse symlinks copied from the original var tree.
+            for rel, uid in (("ngpu", 0), ("db/com.apple.xpc.launchd", 0),
+                             ("keybags", 0), ("mobile", 501)):
+                path = mount / rel
+                if path.is_symlink() or not path.is_dir():
+                    raise ValueError(f"invalid OwnerData directory: {rel}")
+                run(["sudo", "chown", "-RP", f"{uid}:{uid}", str(path)], tree)
+            for rel, uid in (("mobile/Library/Preferences", 501), ("keybags", 0),
+                             ("db/com.apple.xpc.launchd/disabled.plist", 0)):
+                info = (mount / rel).lstat()
+                if (info.st_uid, info.st_gid) != (uid, uid):
+                    raise RuntimeError(f"wrong owner in seed: {rel}")
+            # copy2 cannot preserve uid/gid. Restore the IPSW entries last so
+            # mobile's mixed groups survive the defaults for board-created paths.
+            run(["sudo", sys.executable, "-I", "-B",
+                 str(Path(__file__).with_name("restore-var-owners.py")),
+                 str(os_mount), str(mount)], tree)
+            print("OwnerData: normal Setup, IPSW owners verified, DataMigrator enabled", flush=True)
+        finally:
+            run(["hdiutil", "detach", str(mount)], tree)
 
 
 def main():
@@ -452,13 +420,12 @@ def main():
         raise SystemExit("no Preboot boot-manifest-hash: pass --preboot-hash or set "
                          "[payload.adt] preboot_manifest_hash in board.toml")
 
-    if output.is_file() and (output.parent / "preboot.json").is_file() and not args.force:
-        print(f"seed already present: {output} ({output.stat().st_size} bytes, "
-              f"sha256 {sha256_file(output)})")
-        return 0
+    if output.exists() and not args.force:
+        raise SystemExit(f"refusing to reuse an existing Data seed: {output} (use --force)")
     if args.force:
         fixture = output.parent
-        for name in ("owner-data-32.cdr", "seed.json", "preboot.json"):
+        for name in ("owner-data-32.cdr", "seed.json", "preboot.json",
+                     "owner-data-32.dbr", "owner-data-8g.dbr"):
             (fixture / name).unlink(missing_ok=True)
 
     dmg = extract_os_dmg(tree)
@@ -471,7 +438,7 @@ def main():
     mountpoint.mkdir(parents=True, exist_ok=True)
     attached = False
     try:
-        run(["hdiutil", "attach", "-nobrowse", "-readonly", "-noverify",
+        run(["hdiutil", "attach", "-nobrowse", "-readonly", "-noverify", "-owners", "off",
              "-mountpoint", str(mountpoint), str(dmg)], tree)
         attached = True
         probe_mount_fstab_schema(mountpoint)
@@ -503,7 +470,17 @@ def main():
         finally:
             shutil.rmtree(firmware, ignore_errors=True)
         build_trust_bundle(tree, device, output.parent / "trustcache.bundle", watchdogd)
-        seed_launchservices_defaults(tree, output)
+        # The unprivileged fixture stage needs read access to the original tree.
+        # Use the real on-disk IDs for the separate metadata pass.
+        run(["hdiutil", "detach", str(mountpoint)], tree)
+        attached = False
+        mountpoint.mkdir(exist_ok=True)
+        run(["hdiutil", "attach", "-nobrowse", "-readonly", "-owners", "on",
+             "-mountpoint", str(mountpoint), str(dmg)], tree)
+        attached = True
+        if sha256_file(launchd) != LAUNCHD_SHA256:
+            raise SystemExit("unexpected OS on the ownership pass")
+        finish_data_seed(tree, output, mountpoint)
     finally:
         if attached and not args.keep_mounted:
             run(["hdiutil", "detach", str(mountpoint)], tree, check=False)
@@ -511,6 +488,9 @@ def main():
     if not output.is_file() or output.stat().st_size < SEED_BYTES // 2:
         raise SystemExit(f"the seed is missing or implausibly small: {output}")
     seed = json.loads((output.parent / "seed.json").read_text())
+    seed["sha256"] = sha256_file(output)
+    seed["volume_uuid"] = json.loads((output.parent / "preboot.json").read_text())["data_volume_uuid"]
+    (output.parent / "seed.json").write_text(json.dumps(seed, indent=2) + "\n")
     print(json.dumps(seed, indent=2))
     print(f"seed: {output} ({output.stat().st_size} bytes, sha256 {sha256_file(output)})")
 

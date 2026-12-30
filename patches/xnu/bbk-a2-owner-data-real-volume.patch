@@ -1,10 +1,11 @@
 --- a/bsd/kern/kern_exec.c
 +++ b/bsd/kern/kern_exec.c
-@@ -7534,17 +7534,28 @@
+@@ -7534,17 +7534,32 @@
  	uint64_t base = 0, size = 0;
  	dev_t device = NODEV;
  	int error = EINVAL;
 +	int bbk_real_volume = 0;
++	uint32_t bbk_force_ram = 0;
  	vnode_t data_root = NULLVP;
  	char device_path[64] = "/dev/md0";
  #if defined(XNU_NATIVE_RAM_BLOCK) && XNU_NATIVE_RAM_BLOCK
@@ -12,10 +13,13 @@
  	 * sparse media. A sparse disk has no contiguous logical-byte address. */
 -	if (!native_ram_block_volume_seed(XNU_OWNER_DATA_VOLUME_UUID, &device, device_path,
 -	    sizeof(device_path), &base, &size, native_owner_data_seed_sha256)) { error = ENOENT; goto done; }
-+	if (native_verified_block_volume_device(XNU_OWNER_DATA_VOLUME_UUID, &device,
++	PE_parse_boot_argn("bbk-data-ramblock", &bbk_force_ram, sizeof(bbk_force_ram));
++	if (!bbk_force_ram && native_verified_block_volume_device(XNU_OWNER_DATA_VOLUME_UUID, &device,
 +	    device_path, sizeof(device_path))) {
-+		/* A real APFS volume on an eMMC partition publishes the IOMedia
-+		 * disk node usermanagerd needs; the RamBlock device does not. */
++		/* A real APFS Data volume on the eMMC is the persistent store:
++		 * mount it directly.  A RAM-backed seed under it makes the boot
++		 * mount helper take its "encountered ramdisk" path and cover
++		 * /private/var with a volatile tmpfs. */
 +		base = 0;
 +		size = 0;
 +		bbk_real_volume = 1;
@@ -32,11 +36,12 @@
  #else
  	device = mdevlookup(0);
  	if (device == NODEV || mdevgetrange(0, &base, &size) || base < VM_MIN_KERNEL_ADDRESS ||
-@@ -7575,6 +7586,21 @@
+@@ -7575,6 +7586,22 @@
  	    (error = copyout(payload, request.data, sizeof(payload)))) goto done;
  	native_owner_data_stage = 2;
  	error = mount(p, &request, &result);
 +	if (error && bbk_real_volume) {
++		printf("bbk data: real volume mount failed error=%d, falling back to ram block\n", error);
 +		/* The real volume resolved but would not mount: retry with the
 +		 * RamBlock seed, which keeps its own volume UUID. */
 +		bbk_real_volume = 0;

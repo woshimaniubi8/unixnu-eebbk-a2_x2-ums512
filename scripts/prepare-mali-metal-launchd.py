@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Merge the owner GPU job and two scoped Viva statistics settings into xpc cache.
+"""Merge the owner GPU job and scoped UI renderer settings into xpc cache.
 
 The original boot loader uses this merged cache, not a directory scan of newly
 overlaid daemon plists. Preserve every previous service and all other keys.
@@ -20,6 +20,13 @@ JOB_PATH='/System/Library/LaunchDaemons/'+LABEL+'.plist'
 SPLASH_PATH='/System/Library/LaunchDaemons/com.apple.splashboardd.plist'
 BASELINE_CANONICAL_SHA='ddec952be22294ab86f26cccaf4df2748cf8f0c60e2ab42ef2d3247058d70d8e'
 STATS_ENV='VMG_NO_SHM_STATS'
+# Legacy override values are recognized only so older generated candidates
+# can be normalized back to the stock iconservicesagent launchd policy.
+ICON_JOB='/System/Library/LaunchDaemons/com.apple.iconservices.iconservicesagent.plist'
+ICON_ENV={
+    'FORCE_SOFTWARE_RENDERER':'1',
+    'CI_ENABLE_METAL_GPU':'0',
+}
 # Jobs that must be running before LaunchServices seeds its database:
 # launchd otherwise only spawns them on demand, and the on-demand lookup
 # path never reaches them on this port.
@@ -29,8 +36,9 @@ STATS_ENV='VMG_NO_SHM_STATS'
 # wire framing rather than evidence of a container-manager request.
 CONTAINER_JOB = '/System/Library/LaunchDaemons/com.apple.containermanagerd.plist'
 LSD_JOB = '/System/Library/LaunchDaemons/com.apple.lsd.plist'
-LSD_MCM_SKIP_ENV = 'DYLD_INSERT_LIBRARIES'
-LSD_MCM_SKIP_LIB = '/usr/lib/bbk-skip-mcm.dylib'
+USERMANAGERD_JOB = '/System/Library/LaunchDaemons/com.apple.mobile.usermanagerd.plist'
+USERMANAGERD_ORIGINAL_ARGS = ['/usr/libexec/usermanagerd', '-t', '15']
+LSD_FORBIDDEN_INSERT_ENV = 'DYLD_INSERT_LIBRARIES'
 
 FORCE_START_JOBS = [
     '/System/Library/LaunchDaemons/com.apple.mobile.installd.plist',
@@ -51,14 +59,6 @@ FORCE_START_JOBS = [
 STATS_JOBS=('/System/Library/LaunchDaemons/com.apple.backboardd.plist',
             '/System/Library/LaunchDaemons/com.apple.SpringBoard.plist')
 
-# usermanagerd panics with "FAILED TO FIND DISKNODE" on this board: it wants the
-# Data volume inside the boot device's APFS container, and this platform only
-# has it in a separate container.  Keep the daemon out of the boot path so the
-# rest of the system (SpringBoard, backboardd) can run without the panic.
-DISABLE_JOBS = [
-    '/System/Library/LaunchDaemons/com.apple.mobile.usermanagerd.plist',
-]
-
 # M342: runningboardd already carries RunAtLoad and KeepAlive, yet launchd
 # never execs it on this bring-up while backboardd (POSIXSpawnType
 # Interactive) always starts.  Move it onto the same spawn path.
@@ -68,19 +68,6 @@ SPAWN_TYPE_REWRITES={
 
 # M344: xpcproxy maps the daemon but never execs it, and reports no error.
 # Run a tiny signed launcher from the Data seed instead; it execs the daemon.
-ORIGINAL_ARGS={}
-
-PROGRAM_REWRITES={
-    # Disabled: pointing the job at the launcher hangs launchd before it
-    # reaches the bootstrap lookup that SpringBoard needs (m350).
-    # usermanagerd panics with "FAILED TO FIND DISKNODE" because the Data volume
-    # is not in the boot device's APFS container; launchd ignores the plist
-    # Disabled flag for system daemons (m376), so point it at /usr/bin/true and
-    # let the rest of the boot continue without the daemon.
-    '/System/Library/LaunchDaemons/com.apple.mobile.usermanagerd.plist':
-        (['/usr/libexec/usermanagerd', '-t', '15'], '/usr/bin/true'),
-}
-
 def array(text,name):
     match=re.search(r'(?s)\+    static const uint8_t '+name+r'\[(?:32)?\] = \{(.*?)\n\+    \};',text)
     if not match:raise ValueError('Missing cache array '+name)
@@ -100,12 +87,21 @@ def compress_cache(data):
 def job():
     return plistlib.loads((ROOT/'drivers/SprdPlatform/userspace/mali-metal-job.plist').read_bytes())
 
+def legacy_job():
+    previous=job()
+    previous['ProgramArguments']=['/private/var/ngpu/addons/native-metal-probe']
+    previous.pop('StandardOutPath',None)
+    previous.pop('StandardErrorPath',None)
+    return previous
+
 def validate(config,require_job):
     old=copy.deepcopy(config)
     entry=old['LaunchDaemons'].pop(JOB_PATH,None)
     old['LaunchDaemons'].pop(SPLASH_PATH,None)
-    if require_job and entry!=job():raise ValueError('Owner Metal job differs or is absent')
-    if require_job and entry is not None and entry!=job():raise ValueError('Conflicting owner label')
+    if require_job is True and entry!=job():raise ValueError('Owner Metal job differs or is absent')
+    if require_job is False and entry is not None:raise ValueError('Owner Metal job requires a packaged probe')
+    if entry is not None and entry!=job() and not (require_job is None and entry==legacy_job()):
+        raise ValueError('Conflicting owner label')
     container = old['LaunchDaemons'].get(CONTAINER_JOB)
     if isinstance(container, dict):
         args = container.get('ProgramArguments') or []
@@ -115,19 +111,10 @@ def validate(config,require_job):
         entry = old['LaunchDaemons'].get(job_path)
         if isinstance(entry, dict):
             entry.pop('RunAtLoad', None)
-    for job_path in DISABLE_JOBS:
-        entry = old['LaunchDaemons'].get(job_path)
-        if isinstance(entry, dict):
-            entry.pop('Disabled', None)
     for job_path,(original,_replacement) in SPAWN_TYPE_REWRITES.items():
         entry = old['LaunchDaemons'].get(job_path)
         if isinstance(entry, dict):
             entry['POSIXSpawnType'] = original
-    for job_path,(original,_replacement) in PROGRAM_REWRITES.items():
-        entry = old['LaunchDaemons'].get(job_path)
-        if isinstance(entry, dict):
-            entry['ProgramArguments'] = list(original)
-            entry.pop('Program', None)
     for path in STATS_JOBS:
         target=old['LaunchDaemons'][path]
         env=target.get('EnvironmentVariables',{})
@@ -136,15 +123,28 @@ def validate(config,require_job):
             raise ValueError('Unexpected Viva statistics environment policy')
         if 'EnvironmentVariables' in target and not env:
             del target['EnvironmentVariables']
+    icon = old['LaunchDaemons'].get(ICON_JOB)
+    if not isinstance(icon, dict):
+        raise ValueError('Original iconservicesagent launchd job is missing')
+    icon_env = icon.get('EnvironmentVariables', {})
+    if not isinstance(icon_env, dict):
+        raise ValueError('iconservicesagent environment policy is malformed')
+    for key, value in ICON_ENV.items():
+        observed = icon_env.pop(key, None)
+        if observed not in (None, value) or (require_job and observed is not None):
+            raise ValueError('Unexpected iconservicesagent renderer policy')
     lsd = old['LaunchDaemons'].get(LSD_JOB)
-    if isinstance(lsd, dict):
-        env = lsd.get('EnvironmentVariables', {})
-        had_interposer = LSD_MCM_SKIP_ENV in env
-        value = env.pop(LSD_MCM_SKIP_ENV, None)
-        if value not in (None, LSD_MCM_SKIP_LIB):
-            raise ValueError('Unexpected lsd interposer policy')
-        # Keep the original empty EnvironmentVariables dictionary: the baseline
-        # launchd cache contains that key for lsd even when it is empty.
+    if not isinstance(lsd, dict):
+        raise ValueError('Original lsd launchd job is missing')
+    lsd_env = lsd.get('EnvironmentVariables', {})
+    if not isinstance(lsd_env, dict) or LSD_FORBIDDEN_INSERT_ENV in lsd_env:
+        raise ValueError('lsd launchd job must not inject a library')
+    usermanagerd = old['LaunchDaemons'].get(USERMANAGERD_JOB)
+    if not isinstance(usermanagerd, dict):
+        raise ValueError('Original usermanagerd launchd job is missing')
+    if (usermanagerd.get('ProgramArguments') != USERMANAGERD_ORIGINAL_ARGS
+            or 'Program' in usermanagerd or 'Disabled' in usermanagerd):
+        raise ValueError('usermanagerd must retain its original launchd policy')
     if canonical(old)!=BASELINE_CANONICAL_SHA:raise ValueError('Unrelated system cache configuration changed')
     return old
 
@@ -184,12 +184,13 @@ def c_array(name,data,fixed=False):
 def prepare(path, remove_job=False):
     before=path.read_text();raw=zlib.decompress(array(before,'packed'))
     if hashlib.sha256(raw).digest()!=array(before,'modified_sha'):raise ValueError('Previous cache pin mismatch')
-    config=plistlib.loads(raw);baseline=validate(config,False)
+    # Existing candidates may contain the exact probe job. Only normalization
+    # accepts either state; final validation requires the requested state.
+    config=plistlib.loads(raw);baseline=validate(config,None)
     desired=copy.deepcopy(config)
     desired['LaunchDaemons'].pop(SPLASH_PATH,None)
     if remove_job:
-        # The kernel stage spawns the owner probe before launchd; a cached job
-        # for the same tmpfs path only adds an EPERM from MACF.
+        # A kernel without the Metal addon has no executable for this job.
         desired['LaunchDaemons'].pop(JOB_PATH,None)
     else:
         desired['LaunchDaemons'][JOB_PATH]=job()
@@ -202,30 +203,22 @@ def prepare(path, remove_job=False):
         entry = desired['LaunchDaemons'].get(job_path)
         if entry is not None:
             entry['RunAtLoad'] = True
-    for job_path in DISABLE_JOBS:
-        entry = desired['LaunchDaemons'].get(job_path)
-        if isinstance(entry, dict):
-            entry['Disabled'] = True
     for job_path,(_original,replacement) in SPAWN_TYPE_REWRITES.items():
         entry = desired['LaunchDaemons'].get(job_path)
         if isinstance(entry, dict):
             entry['POSIXSpawnType'] = replacement
-    for job_path,(_original,replacement) in PROGRAM_REWRITES.items():
-        entry = desired['LaunchDaemons'].get(job_path)
-        if isinstance(entry, dict):
-            ORIGINAL_ARGS.setdefault(job_path, entry.get('ProgramArguments'))
-            entry['ProgramArguments'] = [replacement]
-            entry.pop('Program', None)
     for target in STATS_JOBS:
         # Viva's own opt-out prevents its optional Manager statistics page
         # from calling umask(0) inside Apple's restricted UI services.
         desired['LaunchDaemons'][target].setdefault('EnvironmentVariables',{})[STATS_ENV]='1'
-    lsd = desired['LaunchDaemons'].get(LSD_JOB)
-    if lsd is not None:
-        # LS seeding otherwise performs one synchronous
-        # container_set_code_signing_info_for_identifier call per bundle.  The
-        # interposer is copied into the seed by prepare-data-seed.py.
-        lsd.setdefault('EnvironmentVariables', {})[LSD_MCM_SKIP_ENV] = LSD_MCM_SKIP_LIB
+    icon = desired['LaunchDaemons'].get(ICON_JOB)
+    if not isinstance(icon, dict):
+        raise ValueError('iconservicesagent launchd job is missing')
+    icon_env = icon.get('EnvironmentVariables', {})
+    if not isinstance(icon_env, dict):
+        raise ValueError('iconservicesagent environment policy is malformed')
+    for key in ICON_ENV:
+        icon_env.pop(key, None)
     if desired==config:
         verified_cache(before,not remove_job);return dict(already_configured=True,sha256=hashlib.sha256(raw).hexdigest())
     config=desired
@@ -255,7 +248,7 @@ if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--patch',type=Path,default=ROOT/'patches/xnu/bbk-a2-splashboard-prewarm.patch')
     p.add_argument('--report',type=Path,required=True)
-    p.add_argument('--remove-job',action='store_true',help='drop the cached owner Metal job; the kernel stage spawns the probe')
+    p.add_argument('--remove-job',action='store_true',help='drop the cached owner Metal job when no matching addon probe is shipped')
     a=p.parse_args();record=prepare(a.patch,a.remove_job);a.report.write_text(json.dumps(record,indent=2)+'\n');print(json.dumps(record,indent=2))
 
 

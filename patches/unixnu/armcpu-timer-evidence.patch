@@ -1,0 +1,75 @@
+--- a/ArmCpu.cpp
++++ b/ArmCpu.cpp
+@@ -555,6 +555,36 @@
+   static_cast<ArmCpu *> (target)->interrupt ();
+ }
+ 
++// One finite CPU0 timer sample window, published only after all phases finish.
++// No printing or timer/GIC policy changes occur in the interrupt handler.
++static uint64_t armcpu_timer_trace[32][13];
++static unsigned armcpu_timer_trace_used;
++static unsigned armcpu_timer_trace_armed;
++
++extern "C" void armcpu_timer_trace_arm (void)
++{
++  unsigned expected = 0;
++  (void)__atomic_compare_exchange_n (&armcpu_timer_trace_armed, &expected, 1U, false, __ATOMIC_RELEASE, __ATOMIC_RELAXED);
++}
++
++extern "C" unsigned armcpu_timer_trace_count (void)
++{
++  return __atomic_load_n (&armcpu_timer_trace_used, __ATOMIC_ACQUIRE);
++}
++
++extern "C" bool armcpu_timer_trace_read (unsigned index, uint64_t *words)
++{
++  if (words == nullptr || index >= armcpu_timer_trace_count ()) { return false; }
++  for (unsigned i = 0; i < 13; ++i) { words[i] = armcpu_timer_trace[index][i]; }
++  return true;
++}
++
++static inline void armcpu_timer_trace_snapshot (uint64_t *words)
++{
++  __asm__ volatile ("mrs %0, cntvct_el0\n\tmrs %1, cntv_cval_el0\n\tmrs %2, cntv_tval_el0\n\tmrs %3, cntv_ctl_el0"
++      : "=r" (words[0]), "=r" (words[1]), "=r" (words[2]), "=r" (words[3]) :: "memory");
++}
++
+ void ArmCpu::interrupt (void)
+ {
+   unsigned drained=0;
+@@ -564,12 +594,24 @@
+     __asm__ volatile ("mrs %0, icc_iar1_el1" : "=r" (id));
+     armcpu_irq_id=static_cast<uint32_t>(id & 0xffffff);
+     if ((id & 0xffffff) >= 1020) { armcpu_irq_phase=0;break; }
++    uint64_t *timerTrace = nullptr;
++    unsigned timerTraceIndex = 0;
++    if (logicalId == 0 && (id & 0xffffff) == 27 &&
++        __atomic_load_n (&armcpu_timer_trace_armed, __ATOMIC_ACQUIRE) != 0) {
++      timerTraceIndex = __atomic_load_n (&armcpu_timer_trace_used, __ATOMIC_RELAXED);
++      if (timerTraceIndex < 32) {
++        timerTrace = armcpu_timer_trace[timerTraceIndex];
++        __asm__ volatile ("mrs %0, cntfrq_el0" : "=r" (timerTrace[0]));
++        armcpu_timer_trace_snapshot (&timerTrace[1]);
++      }
++    }
+     if(diagnosePower && ++drained>128)panic("ArmCpu: IRQ drain exceeds 128 id=%llx timer=%llu IPI=%llu",id,armcpu_timer_interrupts,armcpu_ipi_interrupts);
+     if ((id & 0xffffff) == 27) {
+       armcpu_timer_interrupts = armcpu_timer_interrupts + 1;
+       armcpu_core_timer[logicalId & 7] = armcpu_core_timer[logicalId & 7] + 1;
+       armcpu_irq_phase=2;
+       rtclock_intr (0);
++      if (timerTrace != nullptr) { armcpu_timer_trace_snapshot (&timerTrace[5]); }
+       armcpu_irq_phase=3;
+     } else if ((id & 0xffffff) == 0) {
+       armcpu_ipi_interrupts = armcpu_ipi_interrupts + 1;
+@@ -604,6 +646,10 @@
+     }
+     armcpu_irq_phase=6;
+     __asm__ volatile ("msr icc_eoir1_el1, %0\n\tisb" :: "r" (id) : "memory");
++    if (timerTrace != nullptr) {
++      armcpu_timer_trace_snapshot (&timerTrace[9]);
++      __atomic_store_n (&armcpu_timer_trace_used, timerTraceIndex + 1, __ATOMIC_RELEASE);
++    }
+   }
+ }
+ 

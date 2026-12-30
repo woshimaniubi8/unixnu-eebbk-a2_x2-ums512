@@ -5,6 +5,8 @@
 #include "SprdMaliJobRouting.h"
 #include <string.h>
 
+extern "C" void proc_selfname(char *buffer,int size);
+
 namespace {
 
 uint32_t lower32(uint64_t value)
@@ -253,7 +255,11 @@ IOReturn NativeMaliUserClient::chooseSlot(uint64_t chain, uint32_t *slot)
         selected=required;
         chain=header.next;
         if(!chain) {
-            if(jobs_->faulted(selected))return kIOReturnNotReady;
+            if(jobs_->faulted(selected)) {
+                IOLog("M188 mali: chooseSlot faulted slot=%u present=0x%x\n",
+                    selected,jobs_->present());
+                return kIOReturnNotReady;
+            }
             if(jobs_->outstanding(selected))return kIOReturnBusy;
             *slot=selected;
             return kIOReturnSuccess;
@@ -310,6 +316,18 @@ IOReturn NativeMaliUserClient::waitForFence(const NativeMaliFence &fence,
     if(result == kIOReturnIOError && !jobs_->outstanding(fence.js)) {
         deadSeqno_[fence.js]=fence.seqno;
         if((completion ? completion : &local)->isFault())++faults_;
+        if(completion && completion->isFault() &&
+            completion->jsHeadRead == kIOReturnSuccess) {
+            NativeMaliJobHeader header{};
+            completion->headWritebackRead = bo_.readJobWriteback(completion->jsHead, &header);
+            if(completion->headWritebackRead == kIOReturnSuccess) {
+                completion->headJobType = header.type;
+                completion->headJobIndex = header.index;
+                completion->headExceptionStatus = header.exceptionStatus;
+                completion->headFirstIncompleteTask = header.firstIncompleteTask;
+                completion->headFaultPointer = header.faultPointer;
+            }
+        }
     }
     return result;
 }
@@ -321,44 +339,60 @@ IOReturn NativeMaliUserClient::submit(const NativeMaliAbiSubmit &request,
     reply->fence = 0;
     if(!open_)return kIOReturnNotReady;
 
+    uint32_t slot = 0;
+    const auto fail = [&](const char *stage, IOReturn value) -> IOReturn {
+        IOLog("M188 mali: submit fail stage=%s result=0x%x slot=%u present=0x%x faulted=%u/%u/%u outstanding=%u/%u/%u\n",
+            stage, value, slot, jobs_->present(),
+            jobs_->faulted(0) ? 1u : 0u, jobs_->faulted(1) ? 1u : 0u,
+            jobs_->faulted(2) ? 1u : 0u,
+            jobs_->outstanding(0) ? 1u : 0u, jobs_->outstanding(1) ? 1u : 0u,
+            jobs_->outstanding(2) ? 1u : 0u);
+        return value;
+    };
+
     IOReturn result = NativeMaliAbiValidate::submit(request);
-    if(result != kIOReturnSuccess)return result;
+    if(result != kIOReturnSuccess)return fail("validate", result);
     /* The chain head must be an address this client mapped: the hardware will
      * fetch 64 bytes there, and an unmapped address is a GPU fault. */
     if(!bo_.covers(request.job_chain, NativeMaliJobHeadAlignment))
-        return kIOReturnBadArgument;
+        return fail("covers", kIOReturnBadArgument);
 
     if(request.wait_fence) {
         const NativeMaliFence dependency{
             NativeMaliAbiValidate::fenceSlot(request.wait_fence),
             NativeMaliAbiValidate::fenceSeqno(request.wait_fence)};
         result = waitForFence(dependency, request.wait_timeout_ns, nullptr);
-        if(result != kIOReturnSuccess)return result;
+        if(result != kIOReturnSuccess)return fail("waitfence", result);
     }
 
-    uint32_t slot = 0;
-    if(hasOutstanding())return kIOReturnBusy;
+    if(hasOutstanding())return fail("owned", kIOReturnBusy);
     result=bo_.maintainMapped(true);
-    if(result!=kIOReturnSuccess)return result;
+    if(result!=kIOReturnSuccess)return fail("maintain", result);
     result=chooseSlot(request.job_chain,&slot);
-    if(result!=kIOReturnSuccess)return result;
+    if(result!=kIOReturnSuccess)return fail("choose", result);
 
     uint32_t flushId = 0;
     result = gpu_->latestFlushId(&flushId);
-    if(result != kIOReturnSuccess)return result;
+    if(result != kIOReturnSuccess)return fail("flushid", result);
 
     NativeMaliFence fence{};
     result = jobs_->submit(slot, request.job_chain, as_, flushId, &fence);
-    if(result != kIOReturnSuccess)return result;
+    if(result != kIOReturnSuccess)return fail("jobsubmit", result);
 
     submitted_[slot] = fence.seqno;
     nextSlot_ = (slot + 1) % NativeMaliJobSlotCount;
     reply->fence = NativeMaliAbiValidate::packFence(fence.js, fence.seqno);
+    char processName[17] = {};
+    proc_selfname(processName, sizeof(processName));
+    IOLog("M188 mali: submit ok slot=%u seq=%u chain=0x%llx client=%s\n",
+        slot, fence.seqno, static_cast<unsigned long long>(request.job_chain), processName);
     return kIOReturnSuccess;
 }
 
-IOReturn NativeMaliUserClient::waitFence(const NativeMaliAbiWaitFence &request)
+IOReturn NativeMaliUserClient::waitFence(const NativeMaliAbiWaitFence &request,
+    NativeMaliJobCompletion *completion)
 {
+    if(completion)*completion = NativeMaliJobCompletion{};
     if(!open_)return kIOReturnNotReady;
     const IOReturn result = NativeMaliAbiValidate::waitFence(request);
     if(result != kIOReturnSuccess)return result;
@@ -366,7 +400,36 @@ IOReturn NativeMaliUserClient::waitFence(const NativeMaliAbiWaitFence &request)
         NativeMaliAbiValidate::fenceSlot(request.fence),
         NativeMaliAbiValidate::fenceSeqno(request.fence)};
     if(request.timeout_ns>1000000000ULL)return kIOReturnBadArgument;
-    return waitForFence(fence, request.timeout_ns, nullptr);
+    const IOReturn waited = waitForFence(fence, request.timeout_ns, completion);
+    if(waited != kIOReturnSuccess) {
+        IOLog("M188 mali: user waitFence result=0x%x fence=0x%llx\n",
+            waited, static_cast<unsigned long long>(request.fence));
+        if(completion) {
+            IOLog("M188 mali: user waitFence completion raw=0x%x jsStatus=0x%x exc=%u isFault=%d jsHead=0x%llx\n",
+                completion->rawStatus, completion->jsStatus, completion->exception(),
+                completion->isFault() ? 1 : 0,
+                static_cast<unsigned long long>(completion->jsHead));
+            if(completion->isFault()) {
+                alignas(64) uint8_t packed[64] = {};
+                if(bo_.readMapped(completion->jsHead, packed, sizeof(packed)) == kIOReturnSuccess) {
+                    NativeMaliJobHeader header{};
+                    if(NativeMaliJobChain::unpackHeader(packed, &header) == kIOReturnSuccess) {
+                        IOLog("M188 mali: wf fault job header type=%u index=%u exception_status=0x%x first_incomplete=%u fault_pointer=0x%llx next=0x%llx\n",
+                            header.type, header.index, header.exceptionStatus,
+                            header.firstIncompleteTask,
+                            static_cast<unsigned long long>(header.faultPointer),
+                            static_cast<unsigned long long>(header.next));
+                        const uint32_t *raw = reinterpret_cast<const uint32_t *>(packed);
+                        IOLog("M188 mali: wf fault job raw0 %08x %08x %08x %08x %08x %08x %08x %08x\n",
+                            raw[0], raw[1], raw[2], raw[3], raw[4], raw[5], raw[6], raw[7]);
+                        IOLog("M188 mali: wf fault job raw1 %08x %08x %08x %08x %08x %08x %08x %08x\n",
+                            raw[8], raw[9], raw[10], raw[11], raw[12], raw[13], raw[14], raw[15]);
+                    }
+                }
+            }
+        }
+    }
+    return waited;
 }
 
 IOReturn NativeMaliUserClient::status(NativeMaliAbiStatus *reply)
@@ -511,9 +574,55 @@ IOReturn NativeMaliUserClient::dispatch(uint32_t method, const void *input,
         return kIOReturnSuccess;
     }
     case NativeMaliMethodWaitFence: {
+        IOLog("M188 mali: dispatch WaitFence enter\n");
         NativeMaliAbiWaitFence request{};
         memcpy(&request, input, sizeof(request));
-        return waitFence(request);
+        NativeMaliJobCompletion completion{};
+        const IOReturn result = waitFence(request, &completion);
+        IOLog("M188 mali: after waitFence result=0x%x jsStatus=0x%x exc=%u\n",
+            result, completion.jsStatus, completion.exception());
+        if(completion.isFault()) {
+            alignas(64) uint8_t packed[64] = {};
+            if(bo_.readMapped(completion.jsHead, packed, sizeof(packed)) == kIOReturnSuccess) {
+                NativeMaliJobHeader header{};
+                if(NativeMaliJobChain::unpackHeader(packed, &header) == kIOReturnSuccess) {
+                    IOLog("M188 mali: fault job header type=%u index=%u exception_status=0x%x first_incomplete=%u fault_pointer=0x%llx next=0x%llx\n",
+                        header.type, header.index, header.exceptionStatus,
+                        header.firstIncompleteTask,
+                        static_cast<unsigned long long>(header.faultPointer),
+                        static_cast<unsigned long long>(header.next));
+                    const uint32_t *raw = reinterpret_cast<const uint32_t *>(packed);
+                    IOLog("M188 mali: fault job raw0 %08x %08x %08x %08x %08x %08x %08x %08x\n",
+                        raw[0], raw[1], raw[2], raw[3], raw[4], raw[5], raw[6], raw[7]);
+                    IOLog("M188 mali: fault job raw1 %08x %08x %08x %08x %08x %08x %08x %08x\n",
+                        raw[8], raw[9], raw[10], raw[11], raw[12], raw[13], raw[14], raw[15]);
+                    uint8_t sample[64] = {};
+                    const IOReturn sampleRead = bo_.readMapped(header.faultPointer, sample, sizeof(sample));
+                    IOLog("M188 mali: fault pointer covers=%d read=0x%x\n",
+                        bo_.covers(header.faultPointer, 1) ? 1 : 0, sampleRead);
+                    if(sampleRead == kIOReturnSuccess) {
+                        const uint64_t *words = reinterpret_cast<const uint64_t *>(sample);
+                        IOLog("M188 mali: fault pointer words %llx %llx %llx %llx\n",
+                            static_cast<unsigned long long>(words[0]),
+                            static_cast<unsigned long long>(words[1]),
+                            static_cast<unsigned long long>(words[2]),
+                            static_cast<unsigned long long>(words[3]));
+                    }
+                    uint64_t faultBase = 0, faultBytes = 0;
+                    if(bo_.bounds(header.faultPointer, &faultBase, &faultBytes))
+                        IOLog("M188 mali: fault pointer in bo base=0x%llx bytes=%llu offset=0x%llx\n",
+                            static_cast<unsigned long long>(faultBase),
+                            static_cast<unsigned long long>(faultBytes),
+                            static_cast<unsigned long long>(header.faultPointer - faultBase));
+                    NativeMaliGpuFault gpuFault{};
+                    const IOReturn gpuFaultRead = gpu_->readFault(&gpuFault);
+                    IOLog("M188 mali: gpu fault read=0x%x status=0x%x addr=0x%llx\n",
+                        gpuFaultRead, gpuFault.status,
+                        static_cast<unsigned long long>(gpuFault.address()));
+                }
+            }
+        }
+        return result;
     }
     case NativeMaliMethodGetStatus: {
         NativeMaliAbiStatus reply{};

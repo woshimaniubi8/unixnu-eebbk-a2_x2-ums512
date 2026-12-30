@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
 // Board lifecycle for the pinned UniXNU AppleKeyStoreState component.
-// The explicitly selected ephemeral RAM Data profile uses upstream software
+// The persistent iPadOS Data profile uses upstream software
 // wrapping keyed from actual board identity; it does not implement hardware data protection.
 #include <IOKit/IOKitKeys.h>
 #include <IOKit/IODeviceTreeSupport.h>
@@ -18,38 +18,22 @@ extern "C" int proc_selfpid(void);
 
 namespace {
 bool stateEnabled;
+uint32_t lockState;
 uint8_t deviceIdentity[6] = {};
 size_t deviceIdentityBytes;
 volatile SInt32 calls, opened, refused;
 
-bool ephemeralRamData()
+bool stateRequested()
 {
     unsigned optIn = 0;
     if (!PE_parse_boot_argn("bbk-aks-state", &optIn, sizeof(optIn)) || optIn != 1) return false;
-    IORegistryEntry *chosen = IORegistryEntry::fromPath("/chosen", gIODTPlane);
-    if (!chosen) return false;
-    auto *ephemeral = OSDynamicCast(OSData, chosen->getProperty("ephemeral-storage"));
-    uint32_t flag = 0, flagRaw = 0;
-    if (ephemeral && ephemeral->getLength() == sizeof(flagRaw)) {
-        memcpy(&flagRaw, ephemeral->getBytesNoCopy(), sizeof(flagRaw));
-        // Device-tree cells are big endian: <1> arrives as 0x01000000 here.
-        flag = __builtin_bswap32(flagRaw);
+    // This board has no hardware keybag. Select the documented iPadOS profile.
+    if (!PE_parse_boot_argn("aks-sls", &lockState, sizeof(lockState)) || lockState != 3) {
+        IOLog("bbk aks: expected aks-sls=3 for iPadOS without hardware keybag\n");
+        return false;
     }
-    IORegistryEntry *memory = chosen->childFromPath("memory-map", gIODTPlane);
-    auto *ramdisk = memory ? OSDynamicCast(OSData, memory->getProperty("RAMDisk")) : nullptr;
-    uint64_t range[2] = {};
-    if (ramdisk && ramdisk->getLength() == sizeof(range)) memcpy(range, ramdisk->getBytesNoCopy(), sizeof(range));
-    if (memory) memory->release();
-    chosen->release();
-    // This board ships an unencrypted APFS Data seed as the RAM disk; any
-    // non-empty RAM disk range is accepted so the profile does not depend on
-    // the seed's exact byte size.
-    IOLog("bbk aks: optin=%u flag=%u raw=%08x ramdisk=%llx/%llx\n", optIn, flag, flagRaw,
-          (unsigned long long)range[0], (unsigned long long)range[1]);
-    // The chosen-node flag is not produced by every ADT build, so the explicit
-    // boot-arg opt-in plus a live RAM disk is what selects this profile.
-    (void)flag; (void)flagRaw;
-    return optIn == 1 && range[0] != 0 && range[1] != 0 && range[0] + range[1] > range[0];
+    IOLog("bbk aks: optin=%u profile=persistent-software-wrap aks-sls=%u\n", optIn, lockState);
+    return true;
 }
 
 bool readFactoryIdentity()
@@ -84,7 +68,7 @@ extern "C" size_t native_aks_device_id(uint8_t *out, size_t capacity)
     return deviceIdentityBytes;
 }
 extern "C" bool native_aks_state_enabled(void) { return stateEnabled; }
-extern "C" uint32_t native_aks_lock_state(void) { return 0; }
+extern "C" uint32_t native_aks_lock_state(void) { return lockState; }
 extern "C" void native_aks_call(uint32_t selector, int32_t result)
 {
     unsigned n = (unsigned)OSIncrementAtomic(&calls) + 1;
@@ -121,8 +105,8 @@ class NativeA2KeyStoreState final : public IOService {
 public:
     bool start(IOService *provider) override
     {
-        if (!ephemeralRamData()) {
-            IOLog("bbk aks: not published; explicit ephemeral RAM Data profile required\n");
+        if (!stateRequested()) {
+            IOLog("bbk aks: not published; bbk-aks-state=1 required\n");
             return false;
         }
         if (!IOService::start(provider)) return false;
@@ -154,9 +138,15 @@ public:
             IOLog("bbk aks: event service start failed\n");
             return false;
         }
+        // The pong port's software keybag advertises this property so
+        // MobileKeyBag/keybagd take the volatile software-keybag path instead
+        // of requiring a SEP-backed systembag.kb on an unencrypted Data volume.
+        events->setProperty("PongVolatileSoftwareKeybag", kOSBooleanTrue);
+        events->setProperty("EphemeralRAMDataOnly", true);
+        setProperty("PongVolatileSoftwareKeybag", kOSBooleanTrue);
         setProperty("EphemeralRAMDataOnly", true);
         registerService();
-        IOLog("M145 aks: original upstream software-wrap=1 identity=factory-bluetooth bytes=%u profile=ephemeral-ram-data class=%s\n",
+        IOLog("M145 aks: original upstream software-wrap=1 identity=factory-bluetooth bytes=%u profile=persistent-software-wrap class=%s\n",
               (unsigned)deviceIdentityBytes, events->getMetaClass()->getClassName());
         return true;
     }

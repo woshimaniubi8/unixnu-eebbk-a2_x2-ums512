@@ -103,6 +103,73 @@ def prepare(root):
         '                               PAN_KMOD_BO_FLAG_NO_MMAP;',
         '   props->supported_bo_flags = PAN_KMOD_BO_FLAG_EXECUTABLE |\n'
         '                               PAN_KMOD_BO_FLAG_NO_MMAP;',1)])
+    edit('mesa/src/src/gallium/drivers/panfrost/pan_helpers.c',[(
+        'uint64_t\npanfrost_get_index_buffer_bounded(struct panfrost_batch *batch,\n'
+        '                                  const struct pipe_draw_info *info,\n'
+        '                                  const struct pipe_draw_start_count_bias *draw,\n'
+        '                                  unsigned *min_index, unsigned *max_index)\n'
+        '{\n'
+        '   struct panfrost_resource *rsrc = pan_resource(info->index.resource);\n'
+        '   struct panfrost_context *ctx = batch->ctx;\n'
+        '   bool needs_indices = true;',
+        'uint64_t\npanfrost_get_index_buffer_bounded(struct panfrost_batch **batch_ptr,\n'
+        '                                  const struct pipe_draw_info *info,\n'
+        '                                  const struct pipe_draw_start_count_bias *draw,\n'
+        '                                  unsigned *min_index, unsigned *max_index)\n'
+        '{\n'
+        '   struct panfrost_batch *batch = *batch_ptr;\n'
+        '   struct panfrost_resource *rsrc = pan_resource(info->index.resource);\n'
+        '   struct panfrost_context *ctx = batch->ctx;\n'
+        '   bool needs_indices = true;',1),
+        ('   if (needs_indices) {\n'
+         '      /* Fallback */\n'
+         '      u_vbuf_get_minmax_index(&ctx->base, info, draw, min_index, max_index);',
+         '   if (needs_indices) {\n'
+         '      /* Fallback */\n'
+         '      u_vbuf_get_minmax_index(&ctx->base, info, draw, min_index, max_index);',1),
+        ('   return panfrost_get_index_buffer(batch, info, draw);',
+         '   /* A synchronized map can submit and clean the current batch when it\n'
+         '    * is the index resource writer. Reacquire it before tracking the\n'
+         '    * draw resource or allocating transient user indices.\n'
+         '    */\n'
+         '   if (!batch->seqnum) {\n'
+         '      batch = panfrost_get_batch_for_fbo(ctx);\n'
+         '      *batch_ptr = batch;\n'
+         '      if (!batch)\n'
+         '         return 0;\n'
+         '   }\n'
+         '\n'
+         '   return panfrost_get_index_buffer(batch, info, draw);',1)])
+    edit('mesa/src/src/gallium/drivers/panfrost/pan_context.h',[(
+        'uint64_t\npanfrost_get_index_buffer_bounded(struct panfrost_batch *batch,',
+        'uint64_t\npanfrost_get_index_buffer_bounded(struct panfrost_batch **batch_ptr,',1)])
+    edit('mesa/src/src/gallium/drivers/panfrost/pan_cmdstream.c',[(
+        'panfrost_draw_get_vertex_count(struct panfrost_batch *batch,',
+        'panfrost_draw_get_vertex_count(struct panfrost_batch **batch_ptr,',1),
+        ('   struct panfrost_context *ctx = batch->ctx;\n'
+         '   unsigned vertex_count = ctx->vertex_count;',
+         '   struct panfrost_batch *batch = *batch_ptr;\n'
+         '   struct panfrost_context *ctx = batch->ctx;\n'
+         '   unsigned vertex_count = ctx->vertex_count;',1),
+        ('batch->indices = panfrost_get_index_buffer_bounded(\n'
+         '         batch, info, draw, &min_index, &max_index);',
+         'uint64_t indices = panfrost_get_index_buffer_bounded(\n'
+         '         &batch, info, draw, &min_index, &max_index);\n'
+         '      if (!batch)\n'
+         '         return 0;\n'
+         '\n'
+         '      batch->indices = indices;\n'
+         '      *batch_ptr = batch;',1),
+        ('unsigned vertex_count =\n'
+         '      panfrost_draw_get_vertex_count(batch, info, draw, idvs);\n'
+         '\n'
+         '   panfrost_statistics_record(ctx, info, draw);',
+         'unsigned vertex_count =\n'
+         '      panfrost_draw_get_vertex_count(&batch, info, draw, idvs);\n'
+         '   if (!batch)\n'
+         '      return;\n'
+         '\n'
+         '   panfrost_statistics_record(ctx, info, draw);',1)])
     edit("driver/vmg_screen.c", [
         ('if (dev->screen && strstr(dev->screen->get_name(dev->screen), "Mali-G57")) g_gpu_product_id = 0x9093;',
          'if (dev->screen && strstr(dev->screen->get_name(dev->screen), "Mali-G52")) g_gpu_product_id = 0x7402;\n'

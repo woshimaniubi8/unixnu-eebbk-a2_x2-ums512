@@ -81,6 +81,11 @@ public:
         if(!loop || !report)return false;
         setProperty("HIDDefaultBehavior",true);setProperty("Built-In",true);
         setProperty("VendorID",0x1782u,32);setProperty("ProductID",touchOnly?0x1902u:0x1901u,32);
+        // The event system classifies a device by its primary usage; without
+        // these the device matches IOHIDEventDriver but is not enrolled in the
+        // keyboard/consumer or digitizer service, so nothing is delivered.
+        setProperty("PrimaryUsagePage",touchOnly?0x0Du:0x0Cu,32);
+        setProperty("PrimaryUsage",touchOnly?0x04u:0x01u,32);
         if(touchOnly){setProperty("DisplayIntegrated",true);setProperty("DigitizerCollectionDispatch",true);}
         return IOHIDDevice::start(p);
     }

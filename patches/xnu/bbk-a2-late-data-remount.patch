@@ -1,0 +1,280 @@
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -866,6 +866,257 @@
+ 	kauth_cred_unref(&cred);
+ 	return error;
+ }
+ 
++/*
++ * The boot flow mounts a 256 MiB tmpfs over /private/var and repopulates it
++ * from the OS image, so the session keybag usermanagerd writes only lands in
++ * RAM.  Keep a vnode for the same file on the APFS union underneath (opened
++ * before the tmpfs appears) and shuttle the keybag across it: restore the
++ * previous session early, save the new one once usermanagerd is done.
++ */
++static const char bbk_disabled_plist[] =
++	"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
++	"<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" "
++	"\"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
++	"<plist version=\"1.0\"><dict>"
++	"<key>com.apple.fairplayd.A2</key><true/>"
++	"<key>com.apple.fairplayd</key><true/>"
++	"<key>com.apple.triald</key><true/>"
++	"<key>com.apple.bluetoothd</key><true/>"
++	"<key>com.apple.datamigrator</key><true/>"
++	"<key>com.apple.DataMigrator</key><true/>"
++	"<key>com.apple.suggestd</key><true/>"
++	"<key>com.apple.watchdogd</key><true/>"
++	"</dict></plist>\n";
++
++static const char bbk_setup_done_plist[] =
++	"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
++	"<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" "
++	"\"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
++	"<plist version=\"1.0\"><dict>"
++	"<key>SetupDone</key><true/>"
++	"<key>SetupLastExit</key><integer>0</integer>"
++	"<key>SetupFinishedAllSteps</key><true/>"
++	"<key>PrivacyPresented</key><true/>"
++	"<key>PrivacyContentVersion</key><integer>999</integer>"
++	"</dict></plist>\n";
++
++static void
++bbk_write_setup_done(vfs_context_t ctx)
++{
++	static const char *const paths[] = {
++		"/private/var/mobile/Library/Preferences/com.apple.purplebuddy.plist",
++		"/private/var/root/Library/Preferences/com.apple.purplebuddy.plist",
++	};
++	vnode_t vp;
++	int i, error, resid;
++
++	for (i = 0; i < (int)(sizeof(paths) / sizeof(paths[0])); i++) {
++		vp = NULLVP;
++		error = vnode_open(paths[i], O_CREAT | FWRITE | O_TRUNC, 0644, 0,
++		    &vp, ctx);
++		if (error) {
++			printf("bbk data: setup-done %d open=%d\n", i, error);
++			continue;
++		}
++		resid = 0;
++		error = vn_rdwr(UIO_WRITE, vp, (caddr_t)bbk_setup_done_plist,
++		    (int)strlen(bbk_setup_done_plist), 0, UIO_SYSSPACE, 0,
++		    kauth_cred_get(), &resid, NULL);
++		printf("bbk data: setup-done %d write=%d\n", i, error);
++		vnode_close(vp, FWRITE, ctx);
++	}
++}
++
++static void
++bbk_reset_springboard_state(vfs_context_t ctx)
++{
++	static const char *const paths[] = {
++		"/private/var/mobile/Library/Preferences/com.apple.springboard.plist",
++		"/private/var/mobile/Library/SpringBoard/IconState.plist",
++		"/private/var/mobile/Library/SpringBoard/DesiredIconState.plist",
++	};
++	vnode_t vp;
++	int i, error;
++
++	for (i = 0; i < (int)(sizeof(paths) / sizeof(paths[0])); i++) {
++		vp = NULLVP;
++		error = vnode_open(paths[i], FWRITE | O_TRUNC, 0, 0, &vp, ctx);
++		if (error == 0) {
++			vnode_close(vp, FWRITE, ctx);
++		}
++		printf("bbk data: sb-state %d -> %d\n", i, error);
++	}
++}
++
++static void
++bbk_write_disabled_plist(vfs_context_t ctx)
++{
++	vnode_t vp = NULLVP;
++	int error, resid = 0;
++
++	error = vnode_open("/private/var/db/com.apple.xpc.launchd/disabled.plist",
++	    O_CREAT | FWRITE | O_TRUNC, 0644, 0, &vp, ctx);
++	if (error) {
++		printf("bbk data: disabled.plist open=%d\n", error);
++		return;
++	}
++	error = vn_rdwr(UIO_WRITE, vp, (caddr_t)bbk_disabled_plist,
++	    (int)strlen(bbk_disabled_plist), 0, UIO_SYSSPACE, 0,
++	    kauth_cred_get(), &resid, NULL);
++	printf("bbk data: disabled.plist write=%d len=%d\n", error,
++	    (int)strlen(bbk_disabled_plist));
++	vnode_close(vp, FWRITE, ctx);
++}
++
++static struct vnode *bbk_keybag_vp;
++static uint8_t bbk_keybag_buf[128 * 1024];
++
++static int
++bbk_keybag_open(vfs_context_t ctx)
++{
++	vnode_t dvp = NULLVP;
++	int error, derr;
++
++	derr = vnode_lookup("/private/var", 0, &dvp, ctx);
++	if (dvp != NULLVP) {
++		vnode_put(dvp);
++	}
++	error = vnode_open("/private/var/bbk-usersession.kb",
++	    O_CREAT | FREAD | FWRITE, 0600, 0, &bbk_keybag_vp, ctx);
++	printf("bbk data: keybag open=%d (dir=%d)\n", error, derr);
++	return error;
++}
++
++static int
++bbk_keybag_copy(vnode_t src, vnode_t dst, const char *what)
++{
++	int resid = 0, error, len;
++
++	error = vn_rdwr(UIO_READ, src, (caddr_t)bbk_keybag_buf,
++	    (int)sizeof(bbk_keybag_buf), 0, UIO_SYSSPACE, 0, kauth_cred_get(), &resid, NULL);
++	if (error) {
++		printf("bbk data: keybag %s read=%d\n", what, error);
++		return error;
++	}
++	len = (int)sizeof(bbk_keybag_buf) - resid;
++	if (len <= 0) {
++		printf("bbk data: keybag %s empty\n", what);
++		return ENOENT;
++	}
++	resid = 0;
++	error = vn_rdwr(UIO_WRITE, dst, (caddr_t)bbk_keybag_buf, len, 0,
++	    UIO_SYSSPACE, 0, kauth_cred_get(), &resid, NULL);
++	printf("bbk data: keybag %s len=%d err=%d\n", what, len, error);
++	return error;
++}
++
++static vnode_t
++bbk_tmpfs_keybag(int create)
++{
++	vnode_t vp = NULLVP;
++	int error;
++
++	error = vnode_open("/private/var/keybags/usersession.kb",
++	    (create ? O_CREAT : 0) | FREAD | FWRITE, 0600, 0, &vp,
++	    vfs_context_current());
++	if (error) {
++		return NULLVP;
++	}
++	return vp;
++}
++
++static void
++bbk_keybag_thread(void *arg, wait_result_t wr)
++{
++	extern void delay(int);
++	vfs_context_t ctx;
++	vnode_t vp;
++	mount_t mp;
++	int i;
++
++	/* the tmpfs appears early but only becomes visible late: poll for the
++	 * keybag path itself, creating it, until it works */
++	delay(140 * 1000 * 1000);
++	for (i = 0; i < 30; i++) {
++		vp = bbk_tmpfs_keybag(1);
++		if (vp != NULLVP) {
++			if (bbk_keybag_vp != NULL) {
++				bbk_keybag_copy(bbk_keybag_vp, vp, "restore");
++			}
++			vnode_put(vp);
++			break;
++		}
++		delay(10 * 1000 * 1000);
++	}
++	/* SpringBoard reads the setup state when the user unlocks, so make sure the
++	 * tmpfs view has it too (the boot staging copy does not carry our file). */
++	bbk_write_setup_done(vfs_context_current());
++
++	/* Persist the setup / SpringBoard preference state the same way: copy the
++	 * union-side copy into the tmpfs at boot, and write the runtime copy back
++	 * so a completed setup survives a reboot. */
++	{
++		static const char *const pref_paths[] = {
++			"/private/var/mobile/Library/Preferences/com.apple.purplebuddy.plist",
++			"/private/var/mobile/Library/Preferences/com.apple.springboard.plist",
++		};
++		int k;
++		for (k = 0; k < 2; k++) {
++			vnode_t uv = NULLVP, tv = NULLVP;
++			if (vnode_open(pref_paths[k], FREAD, 0, 0, &uv,
++			    vfs_context_current()) == 0) {
++				if (vnode_open(pref_paths[k], O_CREAT | FWRITE, 0644, 0,
++				    &tv, vfs_context_current()) == 0) {
++					bbk_keybag_copy(uv, tv, "prefs-restore");
++					vnode_close(tv, FWRITE, vfs_context_current());
++				}
++				vnode_close(uv, FREAD, vfs_context_current());
++			}
++		}
++	}
++
++	printf("bbk data: keybag restore pass done (i=%d)\n", i);
++	/* usermanagerd saves its session around the 200 s mark: persist it */
++	for (i = 0; i < 15; i++) {
++		delay(20 * 1000 * 1000);
++		vp = bbk_tmpfs_keybag(1);
++		if (vp == NULLVP) {
++			printf("bbk data: keybag save lookup miss %d\n", i);
++			continue;
++		}
++		if (bbk_keybag_vp != NULL) {
++			bbk_keybag_copy(vp, bbk_keybag_vp, "save");
++		}
++		vnode_put(vp);
++		break;
++	}
++}
++
++static void
++bbk_schedule_keybag(void)
++{
++	static int done;
++	thread_t th = THREAD_NULL;
++	uint32_t enabled = 0;
++
++	/* The stash was a tmpfs workaround; on the persistent APFS Data volume it
++	 * truncates the real usersession.kb at 140 s, so it is opt-in only. */
++	if (!PE_parse_boot_argn("bbk-keybag-stash", &enabled, sizeof(enabled)) || enabled != 1) {
++		return;
++	}
++
++	if (done) {
++		return;
++	}
++	done = 1;
++	if (kernel_thread_start(bbk_keybag_thread, NULL, &th) == KERN_SUCCESS &&
++	    th != THREAD_NULL) {
++		thread_deallocate(th);
++	} else {
++		printf("bbk data: keybag thread failed\n");
++	}
++}
++
+ static int
+ activate_exec_state(task_t task, proc_t p, thread_t thread, load_result_t *result)
+@@ -873,3 +989,4 @@
+ 	int ret;
+ 
++	bbk_schedule_keybag();
+ 	(void)task_set_dyld_info(task, MACH_VM_MIN_ADDRESS, 0);
+@@ -8290,4 +8290,14 @@
+ 	if (!error) native_gpu_addon_prepare(p, scratch);
+ 	if (!error) native_staged_apps_prepare(p, scratch, data_mount);
++	if (!error) { bbk_write_disabled_plist(vfs_context_current()); bbk_write_setup_done(vfs_context_current()); bbk_reset_springboard_state(vfs_context_current()); (void)bbk_keybag_open(vfs_context_current()); native_owner_data_keybag(p, scratch); }
++	{
++		vnode_t kd = NULLVP;
++		extern int unlink1(vfs_context_t, vnode_t, user_addr_t, enum uio_seg, int);
++		if (!vnode_lookup("/private/var/keybags", 0, &kd, vfs_context_current())) {
++			int rm = unlink1(vfs_context_current(), kd, (user_addr_t)(uintptr_t)"systembag.kb", UIO_SYSSPACE, 0);
++			printf("bbk data: systembag remove=%d\n", rm);
++			vnode_put(kd);
++		}
++	}
+ done:
+ 	if (data_root) vnode_put(data_root);

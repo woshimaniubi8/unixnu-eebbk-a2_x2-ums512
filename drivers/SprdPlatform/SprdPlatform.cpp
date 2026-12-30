@@ -18,8 +18,8 @@
 #include <libkern/c++/OSSymbol.h>
 #include <libkern/libkern.h>
 #include <mach/kmod.h>
-#include <pexpert/pexpert.h>
-#include "SprdBus.h"
+/* The driver build does not see the pexpert headers; the symbol itself is
+ * part of the kernel image, so declare it here. */
 #include "SprdBacklight.h"
 #include "SprdHomeButton.h"
 #include "SprdTouchPins.h"
@@ -50,6 +50,12 @@ extern "C" IOService *sprd_mali_service_create(uint32_t factorySupplyMicrovolts)
 extern "C" IOReturn sprd_mali_owned_write_test(volatile uint8_t *,volatile uint8_t *,volatile uint8_t *,volatile uint8_t *,bool *);
 extern "C" const uint8_t sprd_wcn_firmware_start[];
 extern "C" const uint8_t sprd_wcn_firmware_end[];
+extern "C" volatile uint32_t armcpu_smp_step[8], armcpu_smp_seen_mpidr[8], armcpu_smp_fail[8];
+extern "C" volatile int32_t armcpu_smp_psci_rc[8];
+extern "C" volatile uint32_t armcpu_core_timer[8], armcpu_core_sgi[8];
+extern "C" void armcpu_timer_trace_arm(void);
+extern "C" unsigned armcpu_timer_trace_count(void);
+extern "C" bool armcpu_timer_trace_read(unsigned,uint64_t *);
 using namespace SprdBus;
 namespace {
 constexpr FuelOcvPoint kFactoryOcvCapacity[]={{4386000,100},{4329000,95},{4274000,90},{4217000,85},{4160000,80},{4106000,75},{4055000,70},{4008000,65},{3964000,60},{3905000,55},{3866000,50},{3840000,45},{3818000,40},{3800000,35},{3784000,30},{3766000,25},{3744000,20},{3719000,15},{3690000,10},{3679000,5},{3460000,0}};
@@ -340,6 +346,7 @@ class NativeSprdPlatform : public IOService {
     uint32_t aonAdded[2]={},apAdded=0,clockSaved[2]={};bool clockChanged=false;
     uint32_t gpioSaved[3]={};bool gpioChanged=false,pmicChanged=false,pmicReady=false;
     uint16_t pmicMask=0;unsigned touchKind=0,touchW=0,touchH=0,ticks=0,touchErrors=0,touchReports=0,keyErrors=0;
+    bool timerTracePrinted=false;
     uint16_t chipLo=0,chipHi=0;
     uint8_t goodixId[6]={},ftsId[3]={},chargerId=0;
     int goodixResult=Invalid,goodixConfigResult=Invalid,ftsResult[3]={Invalid,Invalid,Invalid},chargerResult=Invalid;
@@ -348,6 +355,7 @@ class NativeSprdPlatform : public IOService {
     SprdKeys::HomeChord homeChord;
     Adi<Registers> adi{mmio[0]};I2c<Registers> bus3{mmio[4]},bus4{mmio[5]};
     static void tick(OSObject *o,IOTimerEventSource *) {static_cast<NativeSprdPlatform *>(o)->poll();}
+    static void wcnEntry(void *arg) { IOSleep(20000); static_cast<NativeSprdPlatform *>(arg)->identifyRadioGpu(); }
     bool prepare();bool publishInput();void identifyTouch();void recoverTouchReset();void prepareFuelGauge();void readBattery();void requirePollingPower();void poll();void readTouch();void restore();void identifyRadioGpu();
 public:
     IOService *probe(IOService *p,SInt32 *score) override {if(!compatible(p))return nullptr;if(score)*score=2200;return this;}
@@ -799,6 +807,18 @@ void NativeSprdPlatform::readTouch() {
     if(!touch || touchKind!=1)return;
     uint8_t status=0,raw[80]={};Result r=bus3.readRegister(0x14,0x814e,2,&status,1);
     if(r!=Ok){if(touchErrors++<8)IOLog("bbk touch: status read failed %d\n",r);return;}
+    { static unsigned sn=0; if(sn<16){ sn++; IOLog("M143 touch: status=0x%x ready=%u\n",status,(status>>7)&1u); } }
+    // One-shot self test: push a synthetic contact through the same HID path so
+    // the delivery chain can be proven without a finger on the panel.
+    { static int phase=-1;
+      if(phase<0)phase=0;
+      if(phase<10){
+        SprdBus::Frame f={};
+        if(phase<6){f.count=1;f.contacts[0].id=0;f.contacts[0].x=(uint16_t)(touchW/2);f.contacts[0].y=(uint16_t)(touchH/2);}
+        IOReturn tr=sprd_hid_contacts(touch,&f,kA2PanelWidth,kA2PanelHeight);
+        IOLog("M144 touch: selftest phase=%d count=%u hid=0x%x\n",phase,f.count,(unsigned)tr);
+        phase++;
+      } }
     if(!(status&0x80))return;
     Frame rawFrame={},frame={};unsigned count=status&15;
     if(count<=10 && count)r=bus3.readRegister(0x14,0x814f,2,raw,count*8);
@@ -828,7 +848,7 @@ void NativeSprdPlatform::poll() {
         debounce.sample(mask);
         const uint8_t report=homeChord.sample(mask,static_cast<uint8_t>(debounce.stable),nowMs);
         const IOReturn sent=keys?sprd_hid_buttons(keys,report):kIOReturnNotReady;
-        if(mask!=lastPhysicalMask || ticks<3 || !(ticks%1000)) {
+        if(mask!=lastPhysicalMask || ticks<3 || !(ticks%60000)) {
             IOLog("M102 keys: tick=%u eic=0x%x gpio124=%u mask=0x%x stable=0x%x hid=0x%x\n",ticks,raw,(gpio>>12)&1,mask,debounce.stable,sent);
             lastPhysicalMask=mask;
         }
@@ -837,9 +857,35 @@ void NativeSprdPlatform::poll() {
         if(keys)(void)sprd_hid_buttons(keys,report);
         if(keyErrors++<8)IOLog("bbk input: PMIC read failed %d; physical levels unchanged\n",r);
     }
+    if(ticks==1000) {
+        armcpu_timer_trace_arm();
+        IOLog("A2 timer-arm: tick=%u now_ns=%llu\n",ticks,nowNs);
+    }
+    if(ticks>=2000 && !timerTracePrinted && armcpu_timer_trace_count()==32) {
+        timerTracePrinted=true;
+        IOLog("A2 timer-window: count=32 tick=%u now_ns=%llu\n",ticks,nowNs);
+        for(unsigned sample=0;sample<32;sample++) {
+            uint64_t words[13]={};
+            if(!armcpu_timer_trace_read(sample,words)) {
+                IOLog("A2 timer-read-error: sample=%u\n",sample);
+                break;
+            }
+            for(unsigned phase=0;phase<3;phase++) {
+                const unsigned at=1+4*phase;
+                IOLog("A2 timer: sample=%u phase=%u freq=%llu ct=%llu cval=%llu tval=%d ctl=0x%llx\n",
+                    sample,phase,words[0],words[at],words[at+1],
+                    static_cast<int32_t>(words[at+2]),words[at+3]);
+            }
+        }
+    }
     // Print remembered probe results after the early console transition too.
     // This records observed IDs; it does not reinitialize or reset devices.
     if(!(ticks%1000) && (ticks<6000 || !(ticks%6000))) {
+        for(unsigned cpu=0;cpu<4;cpu++) {
+            IOLog("A2 smp: cpu=%u step=%u psci=%d fail=%u mpidr=0x%x timer=%u sgi=%u\n",
+                cpu,armcpu_smp_step[cpu],armcpu_smp_psci_rc[cpu],armcpu_smp_fail[cpu],
+                armcpu_smp_seen_mpidr[cpu],armcpu_core_timer[cpu],armcpu_core_sgi[cpu]);
+        }
         IOLog("M102 platform: tick=%u pmic=%04x/%04x goodix=%d config=%d id=%02x%02x%02x%02x kind=%u size=%ux%u fts=%d/%d/%d id=%02x/%02x/%02x charger=%d/%02x\n",
             ticks,chipLo,chipHi,goodixResult,goodixConfigResult,goodixId[0],goodixId[1],goodixId[2],goodixId[3],touchKind,touchW,touchH,
             ftsResult[0],ftsResult[1],ftsResult[2],ftsId[0],ftsId[1],ftsId[2],chargerResult,chargerId);
@@ -878,7 +924,24 @@ bool NativeSprdPlatform::start(IOService *p) {
     for(unsigned i=0;i<7;i++){maps[i]=p->mapDeviceMemoryWithIndex(i);if(!maps[i]){IOLog("bbk platform: MMIO map failed index=%u\n",i);stop(p);return false;}mmio[i].base=(volatile uint8_t *)maps[i]->getVirtualAddress();}
     if(!prepare()){IOLog("bbk platform: hardware prepare failed\n");stop(p);return false;}
     prepareFuelGauge();
-    identifyRadioGpu();
+    {
+        unsigned wcn=1, wcnDelay=0;
+        PE_parse_boot_argn("bbk-wcn",&wcn,sizeof(wcn));
+        PE_parse_boot_argn("bbk-wcn-delay",&wcnDelay,sizeof(wcnDelay));
+        if(wcn==0) IOLog("M116 wcn: skipped (boot-arg bbk-wcn=0)\n");
+        else if(wcnDelay==0) identifyRadioGpu();
+        else {
+            /* The SC2355 firmware/session bring-up blocks for ~155 s (48 s
+             * firmware read-back, 93 s saveAndOpenWifi, 14 s BT memory open).
+             * Run it from a thread after the UI is up instead of on the boot
+             * path, so launchd and SpringBoard are not held behind it. */
+            IOLog("M116 wcn: deferred by %u s\n",wcnDelay);
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+            if(!IOCreateThread((IOThreadFunc)wcnEntry,this)) identifyRadioGpu();
+#pragma clang diagnostic pop
+        }
+    }
     mali=sprd_mali_service_create(maliFactorySupplyMicrovolts);
     if(mali && mali->attach(this)) {
         maliStarted=mali->start(this);

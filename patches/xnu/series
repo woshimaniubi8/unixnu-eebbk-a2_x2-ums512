@@ -98,11 +98,11 @@ bbk-a2-data-mount-trace.patch
 # range before mount_tmpfs could report a missing tmpfs.  Give mockfs the next
 # small type and start dynamic allocations after it.
 bbk-a2-vfs-small-typenums.patch
+bbk-a2-tmpfs-load-probe.patch
 # BBK A2 bring-up: the tmpfs kext is in the prelink image but has no IOKit
 # personality, so it is not started automatically.  Load it through the normal
 # OSKext API after vfsinit(), then read back vfsconf and print load/registration
 # so mount_tmpfs' getvfsbyname("tmpfs") can succeed.
-bbk-a2-tmpfs-load-probe.patch
 # BBK A2 bring-up: overlay the patched watchdogd (0xA114 NOP) from the Data
 # seed over /usr/libexec before launchd.  The union is non-fatal when the seed
 # predates the file, and keeps every other /usr/libexec binary from the root.
@@ -197,5 +197,33 @@ bbk-a2-launchd-mmap-trace.patch
 bbk-a2-spawn-fail-trace.patch
 
 bbk-a2-exec-fail-trace.patch
-bbk-a2-owner-data-real-volume.patch
-bbk-a2-ignore-umd-panic.patch
+bbk-a2-rename-swap-fallback.patch
+bbk-a2-exchange-fallback.patch
+gop-bbk-weak-display-probe.patch
+bbk-a2-iogmd-nonfatal.patch
+
+bbk-a2-iodma-prepare.patch
+
+bbk-a2-iodma-readbytes-prepare.patch
+
+# Fill gaps in M93 and the UI exit traces without changing existing reports.
+bbk-a2-lifecycle-service-trace.patch
+
+# Correlate backboardd ARM64 aborts with Mach-to-SIGBUS translation.
+bbk-a2-backboardd-sigbus-evidence.patch
+
+# Use ARM64 Normal NC for real-time buffers on UMS512.
+bbk-a2-ucnormal-memory.patch
+
+# Observe desktop app deadlines, CPU availability and bounded rendering faults.
+bbk-a2-desktop-diagnostics.patch
+
+# Preserve the full MPIDR affinity on BCM2837 reset so secondary CPUs map correctly.
+bbk-a2-bcm2837-mpidr-affinity.patch
+
+# Bound real backboardd image identities and reset stages during A2 diagnosis.
+bbk-a2-abort-image-evidence.patch
+bbk-a2-bcm2837-reset-evidence.patch
+
+# PSCI starts UMS512 secondary CPUs at EL2; XNU requires EL1.
+bbk-a2-bcm2837-secondary-el.patch

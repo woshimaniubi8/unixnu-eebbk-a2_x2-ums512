@@ -1,0 +1,51 @@
+diff --git a/iokit/IOKit/IODMACommand.h b/iokit/IOKit/IODMACommand.h
+index c9e75dc..535e731 100644
+--- a/iokit/IOKit/IODMACommand.h
++++ b/iokit/IOKit/IODMACommand.h
+@@ -603,6 +603,7 @@ protected:
+ /*! @var fActive
+  *   fActive indicates that this DMA command is currently prepared and ready to go */
+ 	UInt32 fActive;
++	bool fMemoryPrepared;
+ 
+ /*! @var reserved
+  *   Reserved for future use.  (Internal use only)  */
+diff --git a/iokit/Kernel/IODMACommand.cpp b/iokit/Kernel/IODMACommand.cpp
+index c099483..6e9e447 100644
+--- a/iokit/Kernel/IODMACommand.cpp
++++ b/iokit/Kernel/IODMACommand.cpp
+@@ -205,6 +205,7 @@ IODMACommand::initWithSpecification(SegmentFunction        outSegFunc,
+ 	if (!initWithRefCon(refCon)) {
+ 		return false;
+ 	}
++	fMemoryPrepared = false;
+ 
+ 	if (kIOReturnSuccess != setSpecification(outSegFunc, segmentOptions,
+ 	    mappingOptions, mapper)) {
+@@ -848,6 +849,14 @@ IODMACommand::prepare(UInt64 offset, UInt64 length, bool flushCache, bool synchr
+ 		return kIOReturnNoSpace;
+ 	}
+ 
++	if (!fActive && fMemory) {
++		IOReturn prep = fMemory->prepare(fMDSummary.fDirection);
++		if (prep != kIOReturnSuccess) {
++			return prep;
++		}
++		fMemoryPrepared = true;
++	}
++
+ 	if (fActive++) {
+ 		if ((state->fPreparedOffset != offset)
+ 		    || (state->fPreparedLength != length)) {
+@@ -1063,6 +1072,11 @@ IODMACommand::complete(bool invalidateCache, bool synchronize)
+ 	if (!--fActive) {
+ 		copyMD = state->fCopyMD;
+ 
++		if (fMemoryPrepared) {
++			fMemory->complete(fMDSummary.fDirection);
++			fMemoryPrepared = false;
++		}
++
+ 		if (IS_NONCOHERENT(fMappingOptions) && invalidateCache) {
+ 			if (copyMD) {
+ 				copyMD->performOperation(kIOMemoryIncoherentIOFlush, 0, state->fPreparedLength);

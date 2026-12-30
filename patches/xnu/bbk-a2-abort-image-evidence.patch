@@ -1,0 +1,153 @@
+diff --git a/osfmk/arm64/sleh.c b/osfmk/arm64/sleh.c
+--- a/osfmk/arm64/sleh.c
++++ b/osfmk/arm64/sleh.c
+@@ -50,6 +50,8 @@
+ #include <kern/restartable.h>
+ #include <kern/socd_client.h>
+ #include <kern/task.h>
++#include <kdp/kdp_dyld.h>
++#include <mach-o/loader.h>
+ #include <kern/thread.h>
+ #include <kern/zalloc_internal.h>
+ #include <mach/exception.h>
+@@ -1563,6 +1565,131 @@
+ 
+ 	exception_triage(exc, codes, numcodes);
+ 	__builtin_unreachable();
++}
++
++
++/* Bounded crash evidence from the current user task; no recovery or mutation. */
++static void
++bbk_abort_image_header(int pid, unsigned index, user64_addr_t load, uint64_t pc, uint64_t lr)
++{
++	struct mach_header_64 header = {0};
++	struct uuid_command uuid = {0};
++	uint64_t text_size = 0;
++	uint32_t offset = 0, walked = 0;
++	bool have_uuid = false, have_text = false;
++	int error = EINVAL;
++	if (load && load <= UINT64_MAX - 4096 - sizeof(header))
++		error = copyin((user_addr_t)load, &header, sizeof(header));
++	if (!error && header.magic != MH_MAGIC_64) error = EINVAL;
++	if (!error) {
++		for (; walked < header.ncmds && walked < 128; ++walked) {
++			struct load_command command = {0};
++			if (offset > header.sizeofcmds || header.sizeofcmds - offset < sizeof(command) ||
++			    offset > 4096 - sizeof(command)) { error = E2BIG; break; }
++			user_addr_t address = (user_addr_t)(load + sizeof(header) + offset);
++			error = copyin(address, &command, sizeof(command));
++			if (error) break;
++			if (command.cmdsize < sizeof(command) || command.cmdsize % 8 ||
++			    command.cmdsize > header.sizeofcmds - offset) { error = EINVAL; break; }
++			if (command.cmd == LC_UUID) {
++				if (command.cmdsize < sizeof(uuid) || offset > 4096 - sizeof(uuid)) { error = EINVAL; break; }
++				error = copyin(address, &uuid, sizeof(uuid));
++				if (error) break;
++				have_uuid = true;
++			} else if (command.cmd == LC_SEGMENT_64) {
++				struct segment_command_64 segment = {0};
++				if (command.cmdsize < sizeof(segment) || offset > 4096 - sizeof(segment)) { error = EINVAL; break; }
++				error = copyin(address, &segment, sizeof(segment));
++				if (error) break;
++				if (!memcmp(segment.segname, "__TEXT", sizeof("__TEXT")) && segment.fileoff == 0 &&
++				    segment.filesize >= sizeof(header) && (segment.initprot & VM_PROT_EXECUTE)) {
++					text_size = segment.vmsize;
++					have_text = true;
++				}
++			}
++			offset += command.cmdsize;
++			if (have_uuid && have_text) { ++walked; break; }
++		}
++		if (!error && !have_uuid && walked < header.ncmds) error = E2BIG;
++	}
++	char uuid_hex[33] = {0};
++	static const char hex[] = "0123456789abcdef";
++	for (unsigned i = 0; i < sizeof(uuid.uuid); ++i) {
++		uuid_hex[2 * i] = hex[uuid.uuid[i] >> 4];
++		uuid_hex[2 * i + 1] = hex[uuid.uuid[i] & 15];
++	}
++	printf("A2 abort-image: pid=%d index=%u load=0x%llx header_err=%d uuid_ok=%u uuid=%s\n",
++	    pid, index, (unsigned long long)load, error, have_uuid, uuid_hex);
++	printf("A2 abort-image-text: pid=%d index=%u valid=%u size=0x%llx pc_in=%d lr_in=%d commands=%u/%u bytes=%u/%u\n",
++	    pid, index, have_text, (unsigned long long)text_size,
++	    have_text && pc >= load && pc - load < text_size,
++	    have_text && lr >= load && lr - load < text_size, walked, header.ncmds, offset, header.sizeofcmds);
++}
++
++static void
++bbk_abort_image_evidence(arm_saved_state_t *state, int pid)
++{
++	static uint32_t faults;
++	if (os_atomic_load(&faults, relaxed) >= 4 || os_atomic_inc_orig(&faults, relaxed) >= 4) return;
++	if (!ml_get_interrupts_enabled()) {
++		printf("A2 abort-image: pid=%d skipped=interrupts-disabled\n", pid);
++		return;
++	}
++	const uint64_t queries[2] = {get_saved_state_pc(state), get_saved_state_lr(state)};
++	for (unsigned i = 0; i < 2; ++i) {
++		vm_map_offset_t base = queries[i];
++		vm_map_size_t size = 0;
++		vm_region_basic_info_data_64_t region = {0};
++		mach_msg_type_number_t count = VM_REGION_BASIC_INFO_COUNT_64;
++		kern_return_t kr = vm_map_region(current_map(), &base, &size,
++		    VM_REGION_BASIC_INFO_64, (vm_region_info_t)&region, &count, NULL);
++		printf("A2 abort-image-region: pid=%d query=%u addr=0x%llx kr=0x%x base=0x%llx size=0x%llx offset=0x%llx prot=%x contains=%d\n",
++		    pid, i, (unsigned long long)queries[i], (unsigned)kr, (unsigned long long)base,
++		    (unsigned long long)size, (unsigned long long)region.offset, (unsigned)region.protection,
++		    kr == KERN_SUCCESS && queries[i] >= base && queries[i] - base < size);
++		uint32_t words[4] = {0};
++		int error = EINVAL;
++		if (queries[i] && queries[i] <= UINT64_MAX - sizeof(words))
++			error = copyin((user_addr_t)queries[i], words, sizeof(words));
++		printf("A2 abort-image-code: pid=%d query=%u addr=0x%llx err=%d words=%08x,%08x,%08x,%08x\n",
++		    pid, i, (unsigned long long)queries[i], error, words[0], words[1], words[2], words[3]);
++	}
++	if (!task_has_64Bit_addr(current_task())) {
++		printf("A2 abort-image: pid=%d skipped=not-64bit\n", pid);
++		return;
++	}
++	user_addr_t info_address = (user_addr_t)task_get_all_image_info_addr(current_task());
++	struct user64_dyld_all_image_infos info = {0}, after = {0};
++	int error = info_address ? copyin(info_address, &info, sizeof(info)) : EINVAL;
++	printf("A2 abort-image-dyld: pid=%d addr=0x%llx err=%d version=%u count=%u array=0x%llx\n",
++	    pid, (unsigned long long)info_address, error, info.version, info.infoArrayCount,
++	    (unsigned long long)info.infoArray);
++	if (error || !info.version || !info.infoArray) return;
++	/* dlopen plugins follow launch-time images. Report an explicit tail window. */
++	uint32_t first = info.infoArrayCount > 64 ? info.infoArrayCount - 64 : 0;
++	printf("A2 abort-image-window: pid=%d first=%u count=%u truncated=%d\n",
++	    pid, first, info.infoArrayCount - first, first != 0);
++	for (uint32_t index = first; index < info.infoArrayCount; ++index) {
++		struct user64_dyld_image_info image = {0};
++		uint64_t offset = (uint64_t)index * sizeof(image);
++		if (info.infoArray > UINT64_MAX - offset) { error = EINVAL; break; }
++		error = copyin((user_addr_t)(info.infoArray + offset), &image, sizeof(image));
++		if (error) {
++			printf("A2 abort-image: pid=%d index=%u entry_err=%d\n", pid, index, error);
++			break;
++		}
++		char path[64] = {0};
++		size_t copied = 0;
++		int path_error = image.imageFilePath ? copyinstr((user_addr_t)image.imageFilePath, path, sizeof(path), &copied) : EINVAL;
++		path[sizeof(path) - 1] = 0;
++		printf("A2 abort-image-path: pid=%d index=%u load=0x%llx path_err=%d path=%s\n",
++		    pid, index, (unsigned long long)image.imageLoadAddress, path_error, path);
++		bbk_abort_image_header(pid, index, image.imageLoadAddress, queries[0], queries[1]);
++	}
++	error = copyin(info_address, &after, sizeof(after));
++	printf("A2 abort-image-stability: pid=%d err=%d stable=%d\n", pid, error,
++	    !error && info.infoArray == after.infoArray && info.infoArrayCount == after.infoArrayCount &&
++	    (info.version < DYLD_ALL_IMAGE_INFOS_TIMESTAMP_MINIMUM_VERSION || info.timestamp == after.timestamp));
+ }
+ 
+ static void
+@@ -1759,6 +1886,8 @@
+ 		    (unsigned long long)get_saved_state_reg(state, 22),
+ 		    (unsigned long long)get_saved_state_reg(state, 23));
+ 	}
++
++	if (strcmp(bbk_abort_name, "backboardd") == 0) bbk_abort_image_evidence(state, bbk_abort_pid);
+ 
+ 	/* Use the kernel's bounded user unwinder; keep fault/exception semantics. */
+ 	if (bbk_trace_ui_fault) {

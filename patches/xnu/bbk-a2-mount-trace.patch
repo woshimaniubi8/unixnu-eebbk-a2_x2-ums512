@@ -1,0 +1,14 @@
+--- a/bsd/vfs/vfs_syscalls.c
++++ b/bsd/vfs/vfs_syscalls.c
+@@ -300,7 +300,11 @@
+ {
+ 	struct nameidata nd;
+ 	boolean_t did_namei;
+ 	int error;
++	printf("bbk mount: fstype=%s path=%s flags=0x%x\n",
++	    fstype ? fstype : "?",
++	    path ? path : "?",
++	    (unsigned)syscall_flags);
+ 
+ 	NDINIT(&nd, LOOKUP, OP_MOUNT, FOLLOW | AUDITVNPATH1 | WANTPARENT,
+ 	    UIO_SYSSPACE, CAST_USER_ADDR_T(path), ctx);

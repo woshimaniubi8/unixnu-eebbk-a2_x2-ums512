@@ -2,6 +2,7 @@
 /* The client's BO state machine; the rules and their sources are in
  * NativeMaliBoTable.h. */
 #include "NativeMaliBoTable.h"
+#include "NativeMaliJob.h"
 #include <string.h>
 
 NativeMaliBoTable::~NativeMaliBoTable()
@@ -127,15 +128,30 @@ IOReturn NativeMaliBoTable::create(uint64_t bytes, uint64_t address,
     if(!open_)return kIOReturnNotReady;
 
     IOReturn result = NativeMaliAbiValidate::boAlloc({bytes}, maxBytes_);
-    if(result != kIOReturnSuccess)return result;
+    if(result != kIOReturnSuccess) {
+        IOLog("M188 mali: BO create stage=validate-fail bytes=%llu maxBytes=%llu result=0x%x live=%zu\n",
+            (unsigned long long)bytes, (unsigned long long)maxBytes_, result, live_);
+        return result;
+    }
+
+    IOLog("M188 mali: BO create stage=entry bytes=%llu live=%zu\n",
+        (unsigned long long)bytes, live_);
 
     Slot *slot = freeSlot();
-    if(!slot)return kIOReturnNoResources;
+    if(!slot) {
+        IOLog("M188 mali: BO create stage=noslot bytes=%llu live=%zu\n",
+            (unsigned long long)bytes, live_);
+        return kIOReturnNoResources;
+    }
 
     result = address ? slot->memory.prepareUser(source_,address,
         static_cast<size_t>(bytes),coherent_,maintainer_)
         : slot->memory.prepare(source_,static_cast<size_t>(bytes),coherent_,maintainer_);
-    if(result != kIOReturnSuccess)return result;
+    if(result != kIOReturnSuccess) {
+        IOLog("M188 mali: BO create stage=prepare-fail bytes=%llu result=0x%x live=%zu\n",
+            (unsigned long long)bytes, result, live_);
+        return result;
+    }
 
     /* Monotonic, never 0: a stale handle cannot name a later object. */
     uint64_t handle = nextHandle_++;
@@ -153,6 +169,9 @@ IOReturn NativeMaliBoTable::create(uint64_t bytes, uint64_t address,
     index_.insert(handle, static_cast<uint32_t>(slot - slot_));
     ++live_;
     reply->handle = handle;
+    IOLog("M188 mali: BO create stage=ok bytes=%llu live=%zu handle=%llu mapped=%d cpuMapped=%d\n",
+        (unsigned long long)bytes, live_, (unsigned long long)handle,
+        slot->mapped ? 1 : 0, slot->cpuMapped ? 1 : 0);
     return kIOReturnSuccess;
 }
 
@@ -194,6 +213,9 @@ IOReturn NativeMaliBoTable::freeBo(const NativeMaliAbiBoFree &request)
     IOReturn result = NativeMaliAbiValidate::boFree(request);
     if(result != kIOReturnSuccess)return result;
 
+    IOLog("M188 mali: BO free stage=entry handle=%llu live=%zu\n",
+        (unsigned long long)request.handle, live_);
+
     Slot *slot = find(request.handle);
     if(!slot)return kIOReturnBadArgument;
     /* The wrapper still has this memory mapped; freeing it now would leave the
@@ -214,6 +236,8 @@ IOReturn NativeMaliBoTable::freeBo(const NativeMaliAbiBoFree &request)
     if(result != kIOReturnSuccess)return result;
 
     clear(*slot);
+    IOLog("M188 mali: BO free stage=ok handle=%llu live=%zu\n",
+        (unsigned long long)request.handle, live_);
     return kIOReturnSuccess;
 }
 
@@ -316,6 +340,21 @@ bool NativeMaliBoTable::covers(uint64_t start, uint64_t bytes) const
     return false;
 }
 
+bool NativeMaliBoTable::bounds(uint64_t address, uint64_t *base,
+    uint64_t *bytes) const
+{
+    for(const Slot &slot : slot_) {
+        if(!slot.live || !slot.mapped)continue;
+        const uint64_t begin = slot.memory.iova();
+        const uint64_t size = slot.memory.bytes();
+        if(address < begin || address - begin >= size)continue;
+        if(base)*base = begin;
+        if(bytes)*bytes = size;
+        return true;
+    }
+    return false;
+}
+
 bool NativeMaliBoTable::mapped(uint64_t handle) const
 {
     const Slot *slot = find(handle);
@@ -353,6 +392,33 @@ IOReturn NativeMaliBoTable::readMapped(uint64_t address, void *output, size_t by
             memcpy(output, static_cast<const uint8_t *>(slot.memory.cpu()) + offset, bytes);
             return kIOReturnSuccess;
         }
+    }
+    return kIOReturnBadArgument;
+}
+
+IOReturn NativeMaliBoTable::readJobWriteback(uint64_t address,
+    NativeMaliJobHeader *header)
+{
+    if(!open_ || !header || !address || address % NativeMaliJobChain::SlotBytes)
+        return kIOReturnBadArgument;
+
+    for(auto &slot : slot_) {
+        if(!slot.live || !slot.mapped || address < slot.memory.iova())continue;
+        const uint64_t offset = address - slot.memory.iova();
+        if(offset >= slot.memory.bytes() ||
+            NativeMaliJobChain::HeaderBytes > slot.memory.bytes() - offset)continue;
+        if(slot.imported || !(slot.permissions & NativeMaliBoWrite))
+            return kIOReturnUnsupported;
+
+        // The aligned job header is contained in one page. Do not touch the
+        // other BOs or perform a clean that could hide the GPU writeback.
+        const size_t page = offset & ~uint64_t(NativeMaliVmGranule - 1);
+        const IOReturn result = slot.memory.invalidateForCpu(page, NativeMaliVmGranule);
+        if(result != kIOReturnSuccess)return result;
+        alignas(uint32_t) uint8_t packed[NativeMaliJobChain::HeaderBytes];
+        memcpy(packed, static_cast<const uint8_t *>(slot.memory.cpu()) + offset,
+            sizeof(packed));
+        return NativeMaliJobChain::unpackHeader(packed, header);
     }
     return kIOReturnBadArgument;
 }

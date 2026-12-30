@@ -177,6 +177,10 @@ class NativeSprdMaliService final : public IOAcceleratorES {
 
 public:
     IOReturn sharedMemoryError() const { return sharedMemoryError_; }
+    IOReturn readGpuFault(NativeMaliGpuFault *fault) { return core_.readFault(fault); }
+    IOReturn readMmuFault(uint32_t as,NativeMaliMmuFault *fault) {
+        return mmu_.readFault(as,fault);
+    }
     void failSharedMemory(IOReturn error) {
         if(sharedMemoryError_==kIOReturnSuccess)sharedMemoryError_=error;
     }
@@ -602,12 +606,49 @@ IOReturn NativeSprdMaliUserClient::action(OSObject *target,void *,
             NativeMaliAbiSubmit request{};
             memcpy(&request,args->structureInput,sizeof(request));
             NativeMaliAbiSubmitReply reply{};
-            result=s->core.submit(request,&reply);
-            if(result==kIOReturnSuccess)
-                result=s->core.waitFence({reply.fence,UINT64_C(1000000000)});
+            NativeMaliJobCompletion completion{};
+            const IOReturn submitResult=s->core.submit(request,&reply);
+            IOReturn waitResult=submitResult;
+            if(submitResult==kIOReturnSuccess)
+                waitResult=s->core.waitFence(
+                    {reply.fence,UINT64_C(1000000000)},&completion);
+            result=waitResult;
             if(result==kIOReturnSuccess)memcpy(args->structureOutput,&reply,sizeof(reply));
             static uint32_t reports;
-            if(reports++<16 || result!=kIOReturnSuccess)
+            if(result!=kIOReturnSuccess) {
+                const uint32_t js=NativeMaliAbiValidate::fenceSlot(reply.fence);
+                const bool jsError=reply.fence!=0 &&
+                    (completion.rawStatus & JOB_INT_MASK_ERR(js))!=0;
+                NativeMaliGpuFault gpuFault{};
+                NativeMaliMmuFault mmuFault{};
+                const IOReturn gpuFaultRead=jsError ? owner->readGpuFault(&gpuFault)
+                    : kIOReturnNotReady;
+                const IOReturn mmuFaultRead=jsError ? owner->readMmuFault(s->as,&mmuFault)
+                    : kIOReturnNotReady;
+                IOLog("M188 mali: shared failure as=%u submit=0x%x wait=0x%x fence=0x%llx js=%u seq=%u raw=0x%x js_status=0x%x exception=%s gpu_read=0x%x gpu_status=0x%x gpu_address=0x%llx mmu_read=0x%x mmu_status=0x%x mmu_address=0x%llx\n",
+                    s->as,submitResult,waitResult,reply.fence,js,
+                    NativeMaliAbiValidate::fenceSeqno(reply.fence),
+                    completion.rawStatus,completion.jsStatus,
+                    jsError ? NativeMaliFault::exceptionName(completion.exception()) : "n/a",
+                    gpuFaultRead,gpuFault.status,gpuFault.address(),
+                    mmuFaultRead,mmuFault.status,mmuFault.address());
+                if(jsError) {
+                    char processName[17] = {};
+                    proc_selfname(processName, sizeof(processName));
+                    IOLog("M188 mali: slot snapshot as=%u client=%s fence=0x%llx chain=0x%llx head_read=0x%x head=0x%llx tail_read=0x%x tail=0x%llx\n",
+                        s->as, processName, reply.fence, request.job_chain,
+                        completion.jsHeadRead, completion.jsHead,
+                        completion.jsTailRead, completion.jsTail);
+                    if(completion.headWritebackRead == kIOReturnSuccess)
+                        IOLog("M188 mali: slot head writeback fence=0x%llx type=%u index=%u exception_status=0x%x first_incomplete=%u fault_pointer=0x%llx\n",
+                            reply.fence, completion.headJobType, completion.headJobIndex,
+                            completion.headExceptionStatus, completion.headFirstIncompleteTask,
+                            completion.headFaultPointer);
+                    else
+                        IOLog("M188 mali: slot head writeback unavailable fence=0x%llx read=0x%x\n",
+                            reply.fence, completion.headWritebackRead);
+                }
+            } else if(reports++<16)
                 IOLog("M188 mali: shared completion as=%u fence=0x%llx result=0x%x\n",
                     s->as,reply.fence,result);
         }

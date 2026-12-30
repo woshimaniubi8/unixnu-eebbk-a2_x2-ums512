@@ -236,8 +236,8 @@ int apple80211(bool set, apple80211req &rq) {
   if (set) {
     switch (type) {
     case kPower: { uint32_t in[6]; if (copy_in(rq, in, sizeof in)) return EFAULT; gUserJoin = true; bool requested = in[2] != 0; int result = nw_wifi_power(requested); if (result) return result; log(6, "wifi-net: power queued %u", in[2]); return 0; }
-    case kScanReq: case kScanReqMultiple: {
-      uint8_t buf[0x80]; if (copy_in(rq, buf, sizeof buf)) return EFAULT;
+    case kScanReq: case kScanReqMultiple: case 383: {
+      uint8_t buf[0x80]; if (copy_in(rq, buf, sizeof buf)) return EFAULT; log(6, "wifi-net: scan req type=%u len=%u", type, rq.req_len);
       uint32_t ssidLength; memcpy(&ssidLength, buf + 16, 4); const uint8_t *ssid = buf + 20;
       if(ssidLength>32)return EINVAL;
       int result = nw_wifi_scan(ssidLength ? ssid : nullptr, ssidLength); if (result) return result; gScanning = 1; gScanCursor = 0; gResultsShown = 0; return 0; }

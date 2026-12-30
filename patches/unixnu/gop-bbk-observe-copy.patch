@@ -1,0 +1,14 @@
+--- a/NativeLegacyDisplay.cpp
++++ b/NativeLegacyDisplay.cpp
+@@ -57,2 +57,4 @@
++extern "C" void a2_observe_bgra_copy(const void *,uint64_t,const volatile void *,uint64_t,
++    uint32_t,uint32_t,uint32_t,uint32_t);
+ extern "C" void native_legacy_cpu_present_timing(uint64_t mapStart,
+     uint64_t mapEnd,uint64_t cacheEnd,uint64_t copyStart,uint64_t copyEnd,
+@@ -896,2 +898,6 @@
+             copyTimeStart,mach_absolute_time(),sourceSpan,mappingBytes);
++        // Both mappings are still held, the layouts were checked above, and stores completed.
++        a2_observe_bgra_copy(reinterpret_cast<const void *>(sourceAddress),sourceStride,
++            reinterpret_cast<const volatile void *>(bootMapping->getVirtualAddress()),video.v_rowBytes,
++            width,height,surfaceFormat,surfacePlanes);
+ #endif

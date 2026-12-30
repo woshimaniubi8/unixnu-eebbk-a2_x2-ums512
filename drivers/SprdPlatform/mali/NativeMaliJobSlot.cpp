@@ -3,6 +3,8 @@
  * in NativeMaliJobSlot.h. */
 #include "NativeMaliJobSlot.h"
 #include "NativeMaliRegs.h"
+#include "NativeMaliFault.h"
+#include <IOKit/IOLib.h>
 
 IOReturn NativeMaliJobSlot::prepare(NativeMaliRegisterTarget *registers,
     NativeMaliPower *power, NativeMaliMmu *mmu)
@@ -55,6 +57,17 @@ IOReturn NativeMaliJobSlot::writePair(uint32_t low, uint32_t high,
     return registers_->write32(high, uint32_t(value >> 32));
 }
 
+IOReturn NativeMaliJobSlot::readErrorAddress(uint32_t low, uint32_t high,
+    uint64_t &address)
+{
+    uint32_t lo = 0, hi = 0;
+    IOReturn result = registers_->read32(low, &lo);
+    if(result != kIOReturnSuccess)return result;
+    result = registers_->read32(high, &hi);
+    if(result == kIOReturnSuccess)address = (uint64_t(hi) << 32) | lo;
+    return result;
+}
+
 IOReturn NativeMaliJobSlot::writeSequence(uint32_t js, uint64_t head,
     uint64_t affinity, uint32_t config, uint32_t flushId)
 {
@@ -76,15 +89,15 @@ IOReturn NativeMaliJobSlot::submit(uint32_t js, uint64_t head, uint32_t as,
     uint32_t flushId, NativeMaliFence *fence)
 {
     if(fence)*fence = NativeMaliFence{};
-    if(!prepared())return kIOReturnNotReady;
+    if(!prepared()) { IOLog("M188 mali: jobslot submit not prepared js=%u\n",js); return kIOReturnNotReady; }
     if(!kWriteAuthorized)return kIOReturnUnsupported;
-    if(jsPresent_ == 0 || shaderPresent_ == 0)return kIOReturnNotReady;
+    if(jsPresent_ == 0 || shaderPresent_ == 0) { IOLog("M188 mali: jobslot submit no js/shader js=%u present=0x%x shader=0x%llx\n",js,jsPresent_,static_cast<unsigned long long>(shaderPresent_)); return kIOReturnNotReady; }
     if(js >= NativeMaliJobSlotCount || (jsPresent_ & (1u << js)) == 0)
         return kIOReturnBadArgument;
     /* One job per slot: the DONE bit carries no job identity, so a second job
      * in flight would make waitForCompletion() ambiguous. */
     if(outstanding_[js])return kIOReturnBusy;
-    if(faulted_[js])return kIOReturnNotReady;
+    if(faulted_[js]) { IOLog("M188 mali: jobslot submit faulted js=%u seq=%u\n",js,emitSeqno_[js]); return kIOReturnNotReady; }
     if(as > NativeMaliJobMaxAddressSpace || !mmu_->isAllocated(as))
         return kIOReturnBadArgument;
     /* 0 is not a chain: NativeMaliJobChain::firstJob() returns 0 for an empty
@@ -93,15 +106,15 @@ IOReturn NativeMaliJobSlot::submit(uint32_t js, uint64_t head, uint32_t as,
     if(!head || head % NativeMaliJobHeadAlignment)return kIOReturnBadArgument;
 
     IOReturn result = power_->gpuReadable();
-    if(result != kIOReturnSuccess)return result;
+    if(result != kIOReturnSuccess) { IOLog("M188 mali: jobslot submit gpuReadable=0x%x js=%u\n",result,js); return result; }
 
     /* panfrost_job.c:217: WARN_ON(job_read(pfdev, JS_COMMAND_NEXT(js))). A
      * pending command means this slot was not drained, so starting a chain
      * would overwrite it. */
     uint32_t staged = 0;
     result = registers_->read32(JS_COMMAND_NEXT(js), &staged);
-    if(result != kIOReturnSuccess)return result;
-    if(staged)return kIOReturnBusy;
+    if(result != kIOReturnSuccess) { IOLog("M188 mali: jobslot submit read JS_COMMAND_NEXT=0x%x js=%u\n",result,js); return result; }
+    if(staged) { IOLog("M188 mali: jobslot submit staged=0x%x js=%u\n",staged,js); return kIOReturnBusy; }
 
     /* panfrost_jm_reset_interrupts() (panfrost_job.c:435-438) clears every job
      * event after a GPU reset, because the JM can latch one that no job of ours
@@ -156,7 +169,7 @@ IOReturn NativeMaliJobSlot::waitForCompletion(uint32_t js,
         result = registers_->read32(JOB_INT_RAWSTAT, &status);
         if(result != kIOReturnSuccess)return result;
         if(status & (doneBit | errorBit))break;
-        if(waited >= timeout_us)return kIOReturnTimeout;
+        if(waited >= timeout_us) { IOLog("M188 mali: job wait timeout js=%u\n",js); return kIOReturnTimeout; }
         result = registers_->delay(poll_us);
         if(result != kIOReturnSuccess)return result;
         waited += poll_us;
@@ -164,6 +177,7 @@ IOReturn NativeMaliJobSlot::waitForCompletion(uint32_t js,
     completion->rawStatus = status;
 
     if(status & errorBit) {
+        IOLog("M188 mali: job wait error js=%u raw=0x%x\n",js,status);
         /* panfrost_job_handle_err() (panfrost_job.c:454-470) reads JS_STATUS for
          * the reason, and panfrost_jm_handle_irq() (panfrost_job.c:544-550)
          * cancels the staged next command. Both are repeated by a retry if one
@@ -173,6 +187,19 @@ IOReturn NativeMaliJobSlot::waitForCompletion(uint32_t js,
          * reset path to call yet, so the slot is latched instead. */
         result = registers_->read32(JS_STATUS(js), &completion->jsStatus);
         if(result != kIOReturnSuccess)return result;
+        IOLog("M188 mali: job wait error detail js=%u js_status=0x%x exception=%s\n",
+            js, completion->jsStatus, NativeMaliFault::exceptionName(completion->exception()));
+        /* Panfrost reports both addresses on job errors. Observe them before
+         * acknowledging ERR and keep read errors separate from fence reaping. */
+        completion->jsHeadRead = readErrorAddress(JS_HEAD_LO(js), JS_HEAD_HI(js),
+            completion->jsHead);
+        completion->jsTailRead = readErrorAddress(JS_TAIL_LO(js), JS_TAIL_HI(js),
+            completion->jsTail);
+        IOLog("M188 mali: job wait error addr js=%u head_read=0x%x head=0x%llx tail_read=0x%x tail=0x%llx\n",
+            js, completion->jsHeadRead,
+            static_cast<unsigned long long>(completion->jsHead),
+            completion->jsTailRead,
+            static_cast<unsigned long long>(completion->jsTail));
         result = registers_->write32(JS_COMMAND_NEXT(js), JS_COMMAND_NOP);
         if(result != kIOReturnSuccess)return result;
         result = registers_->write32(JOB_INT_CLEAR, status & (doneBit | errorBit));
@@ -220,6 +247,7 @@ IOReturn NativeMaliJobSlot::abort(const NativeMaliFence &fence)
     result=registers_->write32(JOB_INT_CLEAR,MK_JS_MASK(js));
     if(result!=kIOReturnSuccess)return result;
     outstanding_[js]=false;
+    IOLog("M188 mali: job abort js=%u\n",js);
     faulted_[js]=true;
     // An aborted fence is not a successful completion.
     return kIOReturnSuccess;

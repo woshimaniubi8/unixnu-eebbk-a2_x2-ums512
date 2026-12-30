@@ -280,11 +280,105 @@ void native_legacy_copy_timing_observed(uint64_t ticks,uint64_t bytes) {
     }
 }
 
+// Sample one held BGRA frame in 16 and the first one after a gap. Only aggregate
+// counts leave the display work loop. The copy layout has already been checked.
+void a2_observe_bgra_copy(const void *source, uint64_t srcStride,
+    const volatile void *destination, uint64_t dstStride, uint32_t width, uint32_t height,
+    uint32_t format, uint32_t planes) {
+    static uint64_t sequence, previous;
+    uint64_t now = mach_absolute_time(), gap = 0;
+    if (sequence) absolutetime_to_nanoseconds(now - previous, &gap);
+    previous = now;
+    if (++sequence != 1 && (sequence % 16) && gap < 250000000) return;
+    unsigned total = 0, different = 0, white = 0, black = 0, transparent = 0;
+    for (uint32_t y = 16; y < height; y += 32) {
+        const auto *in = static_cast<const unsigned char *>(source) + y * srcStride;
+        const auto *out = reinterpret_cast<const volatile uint32_t *>(
+            static_cast<const volatile unsigned char *>(destination) + y * dstStride);
+        for (uint32_t x = 16; x < width; x += 32) {
+            uint32_t v;
+            __builtin_memcpy(&v, in + 4 * x, sizeof(v));
+            ++total;
+            different += v != out[x];
+            white += (v & 0xffffff) == 0xffffff;
+            black += (v & 0xffffff) == 0;
+            transparent += (v >> 24) == 0;
+        }
+    }
+    printf("A2 bgra n=%llu format=%08x planes=%u samples=%u mismatch=%u white=%u black=%u alpha0=%u\n",
+        sequence, format, planes, total, different, white, black, transparent);
+}
+
 static uint64_t elapsedMicroseconds(uint64_t start, uint64_t end) {
     uint64_t nanoseconds = 0;
     absolutetime_to_nanoseconds(end - start, &nanoseconds);
     return nanoseconds / 1000;
 }
+
+// The single display work loop owns the window. Keep the sample array in BSS
+// and insert one interval at a time, without allocating or sorting on the stack.
+// These are CPU copy completions, not measurements of physical panel vblank.
+struct A2CadenceWindow {
+    enum : unsigned { Frames = 120, LongGapUs = 250000 };
+    uint64_t sortedUs[Frames];
+    uint64_t start, busyTicks, gapUs, ticks, late;
+    uint32_t accepted, rejected, retired;
+    unsigned count, gaps;
+
+    void begin(uint64_t now) {
+        start = now;
+        busyTicks = gapUs = 0;
+        count = gaps = 0;
+        ticks = vsyncEvents[1];
+        late = vsyncEvents[3];
+        accepted = native_legacy_swap_accepted_count;
+        rejected = native_legacy_swap_rejected_count;
+        retired = native_legacy_retirement_calls;
+    }
+
+    // Nearest rank over the full window or its shorter-interval prefix.
+    uint64_t percentile(unsigned n, unsigned pct) const {
+        return n ? sortedUs[(pct * n + 99) / 100 - 1] : 0;
+    }
+
+    void record(uint64_t frame, uint64_t now, uint64_t intervalUs, uint64_t workTicks) {
+        // The first completion is an anchor, so frame 120 reports 119 intervals.
+        // Keeping that boundary gives each following window exactly 120 intervals.
+        if (frame == 1) {
+            begin(now);
+            return;
+        }
+        unsigned i = count++;
+        while (i && sortedUs[i - 1] > intervalUs) {
+            sortedUs[i] = sortedUs[i - 1];
+            --i;
+        }
+        sortedUs[i] = intervalUs;
+        busyTicks += workTicks;
+        // A pause can be idle time or a stall. Keep both the complete distribution
+        // and a separate short-interval view so long stalls are never hidden.
+        if (intervalUs >= LongGapUs) {
+            ++gaps;
+            gapUs += intervalUs;
+        }
+        if (frame % Frames) return;
+        const unsigned active = count - gaps;
+        // The A2 console truncates each printf at 255 bytes. Join the two
+        // records by frame even when other CPUs log between them.
+        printf("M151W frame=%llu n=%u wall_us=%llu busy_us=%llu p50_us=%llu p95_us=%llu p99_us=%llu max_us=%llu "
+               "gap_ge_250ms=%u gap_us=%llu\n",
+            frame, count, elapsedMicroseconds(start, now), elapsedMicroseconds(0, busyTicks),
+            percentile(count, 50), percentile(count, 95), percentile(count, 99), sortedUs[count - 1],
+            gaps, gapUs);
+        printf("M151X frame=%llu active_n=%u active_p50_us=%llu active_p95_us=%llu active_p99_us=%llu "
+               "hz=%u ticks=%llu late=%llu accepted=%u rejected=%u retired=%u\n",
+            frame, active, percentile(active, 50), percentile(active, 95), percentile(active, 99),
+            vsyncHz, vsyncEvents[1] - ticks, vsyncEvents[3] - late,
+            native_legacy_swap_accepted_count - accepted, native_legacy_swap_rejected_count - rejected,
+            native_legacy_retirement_calls - retired);
+        begin(now);
+    }
+};
 
 void native_legacy_cpu_present_timing(uint64_t mapStart, uint64_t mapEnd,
     uint64_t cacheEnd, uint64_t copyStart, uint64_t copyEnd,
@@ -307,12 +401,15 @@ void native_legacy_cpu_present_timing(uint64_t mapStart, uint64_t mapEnd,
             d[0x100 / 4] = 0xdeadbeefu;
         }
     }
-    if (frame > 12 && frame % 120) return;
+    static A2CadenceWindow cadence;
+    const uint64_t intervalUs = frame == 1 ? 0 : elapsedMicroseconds(prior, copyEnd);
+    cadence.record(frame, copyEnd, intervalUs, copyEnd - mapStart);
+    if (frame > 12 && frame % A2CadenceWindow::Frames) return;
 
     printf("M151 display: cpu frame=%llu source=%u/%llu map_us=%llu cache_us=%llu copy_us=%llu total_us=%llu interval_us=%llu\n",
         frame, sourceSpan, mappingBytes, elapsedMicroseconds(mapStart, mapEnd),
         elapsedMicroseconds(mapEnd, cacheEnd), elapsedMicroseconds(copyStart, copyEnd),
-        elapsedMicroseconds(mapStart, copyEnd), prior ? elapsedMicroseconds(prior, copyEnd) : 0ULL);
+        elapsedMicroseconds(mapStart, copyEnd), intervalUs);
 }
 
 __attribute__((noinline)) void native_legacy_transfer_observed(IOReturn status,const void *request,uint64_t bytes) {
@@ -606,7 +703,7 @@ void native_legacy_display_probe(void) {
     if(PE_parse_boot_argn("bbk-display-fill",&fillColor,sizeof(fillColor)) && fillColor) {
         const IOByteCount fbBytes=IOByteCount(video.v_rowBytes)*video.v_height;
         IODeviceMemory *fbMemory=IODeviceMemory::withRange(video.v_baseAddr,fbBytes);
-        IOMemoryMap *fbMap=fbMemory?fbMemory->map(kIOMapAnywhere|kIOMapInhibitCache):nullptr;
+        IOMemoryMap *fbMap=fbMemory?fbMemory->map(kIOMapAnywhere|kIOMapWriteCombineCache):nullptr;
         if(fbMemory)fbMemory->release();
         if(fbMap) {
             volatile uint32_t *fb=reinterpret_cast<volatile uint32_t *>(fbMap->getVirtualAddress());

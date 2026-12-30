@@ -58,6 +58,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 device/scripts/run-mali-native-backend-tests.py viva-gpu
+          python3 device/scripts/run-panfrost-index-tests.py viva-gpu/mesa/src
           sdk="$(xcrun --sdk iphoneos --show-sdk-path)"
           clang="$(xcrun --sdk iphoneos -f clang)"
           "$clang" -target arm64-apple-ios17.0 -isysroot "$sdk" -fobjc-arc -Wall -Wextra -Werror \

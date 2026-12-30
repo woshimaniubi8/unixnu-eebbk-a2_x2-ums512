@@ -67,6 +67,10 @@ on:
         description: Build the writable APFS Data seed from the IPSW OS volume and put it in the payload
         type: boolean
         default: false
+      no_data_seed:
+        description: Build the payload without a Data seed; the real APFS Data volume on eMMC is used instead
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -90,6 +94,9 @@ jobs:
         uses: actions/checkout@v4
         with:
           path: device
+
+      - name: Check native SDHCI command invariants
+        run: python3 device/drivers/SdhciBlock/test_storage_invariants.py
 
       - name: Clone UniXNU core
         run: |
@@ -131,9 +138,13 @@ jobs:
           # offsets inside 32 MiB, which is also valid for the old 4K kernel.
           git -C UniXNU/drivers/DarwinBoot apply --unidiff-zero "$GITHUB_WORKSPACE/device/patches/unixnu/darwinboot-16k-window-alignment.patch"
           python3 "$GITHUB_WORKSPACE/device/scripts/install-memory-handoff.py" UniXNU
+          git -C UniXNU apply "$GITHUB_WORKSPACE/device/patches/unixnu/xnu-bbk-reset-sflags.patch"
           # ArmCpu keeps the commit this board was validated against.
           git clone -q https://github.com/UniXNU/ArmCpu.git UniXNU/drivers/ArmCpu
           git -C UniXNU/drivers/ArmCpu checkout -q 9066b53bbc82e92a98ec44a11dd50fd13eaf1a1b
+          git -C UniXNU/drivers/ArmCpu apply "$GITHUB_WORKSPACE/device/patches/unixnu/armcpu-darwin-asm.patch"
+          git -C UniXNU/drivers/ArmCpu apply "$GITHUB_WORKSPACE/device/patches/unixnu/armcpu-smp-publication.patch"
+          git -C UniXNU/drivers/ArmCpu apply "$GITHUB_WORKSPACE/device/patches/unixnu/armcpu-timer-evidence.patch"
           FALLBACKS="$FALLBACKS drivers/ArmCpu"
           git -C UniXNU add $FALLBACKS
           git -C UniXNU -c user.name=ci -c user.email=ci@localhost commit -q -m "ci: pin submodules whose recorded commits are gone"
@@ -209,8 +220,11 @@ jobs:
           git -C UniXNU/drivers/GopFramebuffer apply "$GITHUB_WORKSPACE/device/patches/unixnu/gop-bbk-frame-timing.patch"
           git -C UniXNU/drivers/GopFramebuffer apply "$GITHUB_WORKSPACE/device/patches/unixnu/gop-bbk-mali-present.patch"
           git -C UniXNU/drivers/GopFramebuffer apply "$GITHUB_WORKSPACE/device/patches/unixnu/gop-bbk-plane-stride.patch"
+          git -C UniXNU/drivers/GopFramebuffer apply "$GITHUB_WORKSPACE/device/patches/unixnu/gop-bbk-half-table.patch"
           git -C UniXNU/drivers/GopFramebuffer apply "$GITHUB_WORKSPACE/device/patches/unixnu/gop-bbk-vsync-start-trace.patch"
           git -C UniXNU/drivers/GopFramebuffer apply "$GITHUB_WORKSPACE/device/patches/unixnu/gop-bbk-vsync-arm-trace.patch"
+          git -C UniXNU/drivers/GopFramebuffer apply "$GITHUB_WORKSPACE/device/patches/unixnu/gop-bbk-scanout-cache.patch"
+          git -C UniXNU/drivers/GopFramebuffer apply "$GITHUB_WORKSPACE/device/patches/unixnu/gop-bbk-observe-copy.patch"
           du -sh UniXNU
 
       - uses: actions/setup-python@v5
@@ -313,7 +327,11 @@ jobs:
           python3 device/scripts/test-mali-probe-boot.py device/build/mali-user-probe/mali-user-probe
           python3 device/scripts/tests/test-mali-probe-trust.py
           python3 device/scripts/test-owner-data-scratch.py
+          python3 device/scripts/tests/test-a2-firstboot.py
+          CXX=clang++ python3 device/scripts/tests/test-a2-cadence.py
           python3 device/scripts/test-mali-metal-launchd.py
+          python3 device/scripts/prepare-mali-metal-launchd.py --remove-job \
+            --report device/build/mali-user-probe/launchd-cache.json
           python3 device/scripts/prepare-mali-probe-boot.py \
             --probe device/build/mali-user-probe/mali-user-probe \
             --output device/patches/xnu/bbk-a2-mali-user-stage.patch \
@@ -476,7 +494,8 @@ jobs:
           report=json.load(open(sys.argv[1]))
           assert report['initializer_deferred_until_iogpufamily_load']
           assert report['original_instructions_modified'] is False
-          assert report['system_process_grants']==['backboardd','SpringBoard','WidgetRenderer_','WidgetRenderer_D']
+          assert report['system_process_grants']==['backboardd','SpringBoard','WidgetRenderer_','WidgetRenderer_D',
+              'KaleidoscopePost','AegirPoster','CollectionsPoste','PhotosPosterProv','PosterBoard']
           assert set(report['bindings'])=={
               '__ZN15IOAcceleratorESC2EPK11OSMetaClass',
               '__ZN15IOAcceleratorESD2Ev',
@@ -516,6 +535,7 @@ jobs:
           set -euxo pipefail
           KERNEL=$(ls out/*/*/*/kernel/kernel.macho | head -n 1)
           test -f "$KERNEL"
+          python3 "$GITHUB_WORKSPACE/device/scripts/check-armcpu-darwin-asm.py" "$KERNEL"
           python3 "$GITHUB_WORKSPACE/device/scripts/check-sdhci-bindings.py" "$KERNEL" \
             "$GITHUB_WORKSPACE/device/drivers/SdhciBlock/storage-bindings.json"
 
@@ -534,7 +554,7 @@ jobs:
           set -euxo pipefail
           KERNEL=$(ls out/*/*/*/kernel/kernel.macho | head -n 1)
           test -f "$KERNEL"
-          python3 "$GITHUB_WORKSPACE/device/scripts/patch-bringup-kernel.py" "$KERNEL"
+          python3 "$GITHUB_WORKSPACE/device/scripts/patch-bringup-kernel.py" --dt-panic-region "$KERNEL"
           # The offline Data seed is a plain unencrypted APFS volume.  Role=Data
           # makes APFS enforce the Data-volume encryption policy; NOP the exact
           # role/flag check in the prelinked APFS kext for this bring-up image.
@@ -561,7 +581,8 @@ jobs:
           report=json.load(open(sys.argv[1]))
           assert report['initializer_deferred_until_iogpufamily_load']
           assert report['original_instructions_modified'] is False
-          assert report['system_process_grants']==['backboardd','SpringBoard','WidgetRenderer_','WidgetRenderer_D']
+          assert report['system_process_grants']==['backboardd','SpringBoard','WidgetRenderer_','WidgetRenderer_D',
+              'KaleidoscopePost','AegirPoster','CollectionsPoste','PhotosPosterProv','PosterBoard']
           assert set(report['bindings'])=={
               '__ZN15IOAcceleratorESC2EPK11OSMetaClass',
               '__ZN15IOAcceleratorESD2Ev',
@@ -569,32 +590,7 @@ jobs:
           print('PASS: final image retains late IOAcceleratorES registration and scoped grants')
           PY
 
-      - name: Build the lsd MCM skip interposer
-        if: ${{ inputs.data_seed }}
-        run: |
-          set -euxo pipefail
-          mkdir -p "$GITHUB_WORKSPACE/device/build"
-          xcrun --sdk iphoneos clang -target arm64-apple-ios17.0 -dynamiclib -undefined dynamic_lookup \
-            -lobjc \
-            -o "$GITHUB_WORKSPACE/device/build/bbk-skip-mcm.dylib" \
-            "$GITHUB_WORKSPACE/device/scripts/bbk-skip-mcm.c"
-          # dyld refuses to map an unsigned dylib into a platform binary, and an
-          # lsd that cannot load its inserted library never reaches launchd's
-          # bootstrap, which is exactly the m326 hang.  Ad-hoc sign it.
-          codesign --force --sign - "$GITHUB_WORKSPACE/device/build/bbk-skip-mcm.dylib"
-          codesign -d --verbose=2 "$GITHUB_WORKSPACE/device/build/bbk-skip-mcm.dylib" 2>&1 | head -5
-          # xpcproxy declines to exec runningboardd on this image; launchd runs
-          # this launcher instead and the launcher execs the daemon itself.
-          xcrun --sdk iphoneos clang -target arm64-apple-ios17.0 \
-            -o "$GITHUB_WORKSPACE/device/build/bbk-rbd-launcher" \
-            "$GITHUB_WORKSPACE/device/scripts/bbk-rbd-launcher.c"
-          codesign --force --sign - "$GITHUB_WORKSPACE/device/build/bbk-rbd-launcher"
-
       - name: Prepare the Data seed
-        env:
-          # The lsd interposer adds a trust-cache entry, so the bundle digest
-          # moves; this experiment accepts it and prints the new pin.
-          BBK_ALLOW_TRUST_DIGEST: "1"
         # The offline OS image has no writable Data volume: the OS window carries
         # only the read-only system volume.  The payload supplies the Data volume
         # as Payloads/scratch-data.img (ADT RAMDisk + ephemeral-storage), built
@@ -607,6 +603,12 @@ jobs:
         run: |
           set -euxo pipefail
           mkdir -p "$GITHUB_WORKSPACE/device/build"
+          # Cache entries from older builds include generated APFS and DBR files.
+          # Both packers require exclusive creation. Keep only the cached inputs.
+          if [ -e build/owner-data-fixture ]; then
+            staging=$(mktemp -d "$RUNNER_TEMP/old-owner-data.XXXXXX")
+            mv build/owner-data-fixture "$staging/"
+          fi
           LOG="$GITHUB_WORKSPACE/device/build/seed-run.log"
           {
             date -u
@@ -614,6 +616,30 @@ jobs:
             python3 "$GITHUB_WORKSPACE/device/scripts/test-trust-bundle.py"
             python3 "$GITHUB_WORKSPACE/device/scripts/prepare-data-seed.py" --tree "$PWD"
           } 2>&1 | tee -a "$LOG"
+
+      - name: Grow the Data seed for the persistent store
+        if: ${{ inputs.data_seed }}
+        working-directory: UniXNU
+        run: |
+          set -euxo pipefail
+          # RamBlock keeps a persistent overlay only for a sparse disk above
+          # 2 GiB; a 32 MiB dense seed has no store.  Pack the raw seed, grow
+          # its APFS container to 8 GiB and pass the packed result to the
+          # payload.  The volume UUID is preserved.
+          python3 - <<'PY'
+          import sys
+          from pathlib import Path
+          sys.path.insert(0, str(Path('drivers/DarwinBoot/Test').resolve()))
+          import packed_ramdisk
+          base = Path('build/owner-data-fixture/owner-data-32.cdr')
+          packed = base.with_suffix('.dbr')
+          packed_ramdisk.pack(base, packed)
+          print('packed', packed, packed.stat().st_size)
+          PY
+          python3 scripts/seed-data-grow.py --gib 8 \
+            build/owner-data-fixture/owner-data-32.dbr \
+            build/owner-data-fixture/owner-data-8g.dbr
+          ls -l build/owner-data-fixture/owner-data-8g.dbr
 
       - name: Fetch the qualified M220 kernel, ADT and GPU addon
         if: inputs.steps == 'seed only'
@@ -654,13 +680,22 @@ jobs:
           set -euxo pipefail
           # macOS ships bash 3.2, where expanding an empty array under `set -u`
           # fails; keep the optional argument in a plain string instead.
+          if [ "${{ inputs.no_data_seed }}" = "true" ]; then
+            # The board mounts the real APFS Data volume published by the eMMC
+            # transport.  A payload RAMDisk would make the boot mount helper
+            # take its "encountered ramdisk" path and cover /private/var with a
+            # volatile tmpfs, so this variant carries no seed at all.
+            ./unixnu build payload \
+              --trust-cache build/owner-data-fixture/trustcache.bundle 2>&1 | tee "$GITHUB_WORKSPACE/payload.log"
+            exit 0
+          fi
           if [ "${{ inputs.data_seed }}" != "true" ]; then
             # Derivation runs only need the kernel; the owner Data mount config
             # makes the payload step require a Data seed that is not built here.
             echo "derivation run: payload build skipped (no Data seed)" | tee "$GITHUB_WORKSPACE/payload.log"
             exit 0
           fi
-          ./unixnu build payload --data-ramdisk build/owner-data-fixture/owner-data-32.cdr \
+          ./unixnu build payload --data-ramdisk build/owner-data-fixture/owner-data-8g.dbr \
             --trust-cache build/owner-data-fixture/trustcache.bundle 2>&1 | tee "$GITHUB_WORKSPACE/payload.log"
 
       - name: Symbolize the boot UI trace
@@ -754,7 +789,7 @@ jobs:
       - name: Upload payload image (Apple-derived)
         # boolean inputs compare as booleans, not strings; hashFiles is not
         # needed (if-no-files-found reports a missing payload instead).
-        if: ${{ always() && inputs.upload_images }}
+        if: ${{ success() && inputs.upload_images }}
         uses: actions/upload-artifact@v4
         with:
           name: payload

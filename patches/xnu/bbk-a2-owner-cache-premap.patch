@@ -40,7 +40,7 @@ index f229c59..8046979 100644
 +
 +		if (!PE_parse_boot_argn("bbk-premap", &premap_enabled, sizeof(premap_enabled)) ||
 +		    premap_enabled != 1) {
-+			printf("bbk sr: premap disabled (boot-arg bbk-premap=1 not set)\n");
++			static int bbk_premap_noted; if(!bbk_premap_noted++) printf("bbk sr: premap disabled (boot-arg bbk-premap=1 not set)\n");
 +		} else {
 +			int premap_error;
 +

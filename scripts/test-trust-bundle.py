@@ -1,17 +1,14 @@
 #!/usr/bin/env python3
 """Regress the counted trust-cache index before constructing a Data seed."""
+import hashlib
 import importlib.util
+import os
 import struct
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
-
-# The pin test must see the strict path even when the workflow exports the
-# experiment escape for the real seed build.
-import os
-os.environ.pop("BBK_ALLOW_TRUST_DIGEST", None)
 
 spec = importlib.util.spec_from_file_location(
     "prepare_data_seed", Path(__file__).with_name("prepare-data-seed.py"))
@@ -59,21 +56,42 @@ class TrustBundleTests(unittest.TestCase):
     def test_production_builder_uses_the_counted_index(self):
         with tempfile.TemporaryDirectory() as tmp:
             output = Path(tmp) / "trustcache.bundle"
+            build = Path(tmp) / "build"
+            build.mkdir()
+            probe = build / "mali-user-probe" / "mali-user-probe"
+            probe.parent.mkdir()
+            probe.write_bytes(b"probe")
+            # Old artifacts may still be present in a reused workspace. They
+            # must neither add trust modules nor be required by the builder.
+            for name in ("bbk-skip-mcm.dylib", "bbk-rbd-launcher"):
+                (build / name).write_bytes(b"stale artifact")
+            watchdogd = Path(tmp) / "watchdogd"
+            watchdogd.write_bytes(b"patched watchdog")
             inputs = {"StaticTrustCache": self.static,
                       "Cryptex1,SystemTrustCache": self.system}
+            expected = seed._pack_trust_modules([
+                seed._metal_probe_trust_module(b"\x01" * 20),
+                seed._watchdog_trust_module(b"\x01" * 20),
+                self.static, self.system,
+            ])
+            pin = hashlib.sha256(expected).hexdigest()
+            board = {"payload": {"trust_cache_sha256": [pin]}}
             ipsw = SimpleNamespace(read=inputs.__getitem__)
-            with patch.object(seed, "open_ipsw", return_value=(ipsw, {})), \
+            with patch.object(seed, "open_ipsw", return_value=(ipsw, board)), \
                  patch.object(seed, "im4p_payload", side_effect=lambda value, _: value), \
-                 patch.object(seed, "_cdhash", return_value=b"\x01" * 20):
-                seed.build_trust_bundle(Path(tmp), None, output, Path(tmp) / "watchdogd")
+                 patch.object(seed, "_cdhash", return_value=b"\x01" * 20) as cdhash:
+                seed.build_trust_bundle(Path(tmp), Path(tmp), output, watchdogd)
             bundle = output.read_bytes()
-            self.assertEqual(struct.unpack_from("<4I", bundle), (3, 16, 64, 112))
+            self.assertEqual(struct.unpack_from("<5I", bundle), (4, 20, 68, 116, 164))
             seed._validate_trust_bundle(bundle)
-            # A trusted Data-backed daemon still needs an explicit launch
-            # policy. Do not regress to category 0 or copy the System-only 1.
-            self.assertEqual(bundle[40:60], b"\x01" * 20)
-            self.assertEqual(bundle[60:64], bytes([2, 0, 5, 0]))
-            self.assertEqual(bundle[64:], self.static + self.system)
+            self.assertEqual(bundle, expected)
+            # Only the probe and watchdog contribute owner modules; stale lsd
+            # interposer/launcher artifacts are never hashed into the cache.
+            self.assertEqual(cdhash.call_count, 2)
+            self.assertEqual(bundle[44:64], b"\x01" * 20)
+            self.assertEqual(bundle[64:68], bytes([2, 0, 5, 0]))
+            self.assertEqual(bundle[116:], self.static + self.system)
+            self.assertFalse(hasattr(seed, "_lsd_interposer_trust_module"))
 
     def test_pin_mismatch_stops_before_writing(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -82,11 +100,28 @@ class TrustBundleTests(unittest.TestCase):
                       "Cryptex1,SystemTrustCache": self.system}
             board = {"payload": {"trust_cache_sha256": ["0" * 64]}}
             ipsw = SimpleNamespace(read=inputs.__getitem__)
-            with patch.object(seed, "open_ipsw", return_value=(ipsw, board)), \
+            with patch.dict(os.environ, {"BBK_ALLOW_TRUST_DIGEST": "1"}), \
+                 patch.object(seed, "open_ipsw", return_value=(ipsw, board)), \
                  patch.object(seed, "im4p_payload", side_effect=lambda value, _: value), \
                  self.assertRaises(SystemExit):
                 seed.build_trust_bundle(Path(tmp), None, output)
             self.assertFalse(output.exists())
+
+    def test_missing_board_pin_is_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "trustcache.bundle"
+            inputs = {"StaticTrustCache": self.static,
+                      "Cryptex1,SystemTrustCache": self.system}
+            ipsw = SimpleNamespace(read=inputs.__getitem__)
+            for payload in ({}, {"trust_cache_sha256": []}):
+                with self.subTest(payload=payload), \
+                     patch.object(seed, "open_ipsw",
+                                  return_value=(ipsw, {"payload": payload})), \
+                     patch.object(seed, "im4p_payload",
+                                  side_effect=lambda value, _: value), \
+                     self.assertRaises(SystemExit):
+                    seed.build_trust_bundle(Path(tmp), None, output)
+                self.assertFalse(output.exists())
 
 
 if __name__ == "__main__":

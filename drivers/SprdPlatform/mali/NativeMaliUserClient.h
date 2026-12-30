@@ -163,7 +163,8 @@ public:
      * completion the first wait received and the counter is what survives.
      * Timeout leaves it outstanding and the call can be repeated. A fence this
      * client was not handed is refused without touching a slot. */
-    IOReturn waitFence(const NativeMaliAbiWaitFence &request);
+    IOReturn waitFence(const NativeMaliAbiWaitFence &request,
+        NativeMaliJobCompletion *completion = nullptr);
     IOReturn status(NativeMaliAbiStatus *reply);
 
     /* The external-method entry point: the size/record half of the future

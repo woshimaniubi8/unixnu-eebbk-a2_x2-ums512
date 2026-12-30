@@ -40,7 +40,9 @@
 #include <IOKit/IOBSD.h>
 #include <IOKit/IODeviceMemory.h>
 #include <IOKit/IOLib.h>
+#include <IOKit/IOLocks.h>
 #include <IOKit/storage/IOBlockStorageDevice.h>
+#include <IOKit/storage/IOStorageDeviceCharacteristics.h>
 #include <libkern/c++/OSData.h>
 #include <libkern/c++/OSDictionary.h>
 #include <libkern/c++/OSIterator.h>
@@ -70,6 +72,16 @@ volatile uint32_t native_sdhci_read_requests = 0;
 volatile uint32_t native_sdhci_read_failures = 0;
 volatile uint64_t native_sdhci_sectors = 0;
 volatile uint64_t native_sdhci_mmio_physical = 0;
+// Persistent Data store window (board side of the official native_ufs_store
+// interface that RamBlock's PersistOverlay consumes).
+volatile uint32_t native_sdhci_store_mode = 0;
+volatile uint64_t native_sdhci_store_first_lba = 0;
+volatile uint64_t native_sdhci_store_blocks = 0;
+volatile uint32_t native_sdhci_store_opens = 0;
+volatile uint32_t native_sdhci_store_reads = 0;
+volatile uint32_t native_sdhci_store_writes = 0;
+volatile uint32_t native_sdhci_store_errors = 0;
+volatile uint32_t native_sdhci_ext_csd_cache = 0;
 
 // Defined further down; declared here so the manifest digest provider can
 // resolve a volume UUID to its BSD device.
@@ -138,13 +150,24 @@ bool containsText(const char *text, const char *needle)
 // controller interrupt, so one global lock around each command keeps the two
 // instances from interleaving register accesses; each instance owns its own
 // descriptor and transfer buffers, so the data itself is never shared.
+//
+// These are kernel-startup locks rather than lazily allocated IOLocks.  A lazy
+// first-use pointer is racy when the OS and SystemOS instances start together:
+// two CPUs can allocate different mutexes and then access the same registers
+// without mutual exclusion.
+LCK_GRP_DECLARE(bbk_sdhci_controller_grp, "bbk_sdhci_controller");
+LCK_MTX_DECLARE(bbk_sdhci_controller_lock, &bbk_sdhci_controller_grp);
+LCK_GRP_DECLARE(bbk_sdhci_manifest_grp, "bbk_sdhci_manifest");
+LCK_MTX_DECLARE(bbk_sdhci_manifest_lock, &bbk_sdhci_manifest_grp);
+
 IOLock *controllerLock()
 {
-    static IOLock *lock = nullptr;
-    if (!lock) {
-        lock = IOLockAlloc();
-    }
-    return lock;
+    return &bbk_sdhci_controller_lock;
+}
+
+IOLock *manifestLock()
+{
+    return &bbk_sdhci_manifest_lock;
 }
 
 } // namespace
@@ -170,6 +193,7 @@ constexpr uint32_t kCapabilities      = 0x40;
 constexpr uint32_t kAdmaErrorStatus   = 0x54;
 constexpr uint32_t kAdmaAddressLow    = 0x58;
 constexpr uint32_t kAdmaAddressHigh   = 0x5C;
+constexpr uint32_t kSoftwareReset     = 0x2F;   // 8-bit, write 1 to reset
 constexpr uint32_t kVersion           = 0xFE;
 constexpr uint32_t kVendorClock       = 0x204;
 
@@ -179,6 +203,10 @@ constexpr uint32_t kIntDmaInterrupt    = 1U << 3;
 constexpr uint32_t kIntError           = 1U << 15;
 constexpr uint32_t kIntCommandComplete = 1U << 0;
 constexpr uint32_t kIntTransferComplete = 1U << 1;
+constexpr uint32_t kR1SwitchError      = 1U << 7;
+
+constexpr uint32_t kExtCsdFlushCache   = 32;
+constexpr uint32_t kExtCsdCacheCtrl    = 33;
 
 constexpr uint32_t kBlockBytes         = 512;
 constexpr uint32_t kMaxReadBlocks      = kBbkAdmaMaximumBlocks;
@@ -186,6 +214,7 @@ constexpr uint32_t kDefaultReadBlocks  = 64;
 constexpr uint32_t kTransferBytes      = kMaxReadBlocks * kBlockBytes;
 constexpr uint32_t kCommandDataPresent = 0x003A0000U;  // RESP_48 | CRC | index | data
 constexpr uint32_t kTransferModeRead   = 0x0011U;      // DMA enable + data read
+constexpr uint32_t kTransferModeWrite  = 0x0001U;      // DMA enable + data write (bit 4 = 0)
 
 constexpr uintptr_t kCacheLineBytes = 64;
 
@@ -267,25 +296,47 @@ public:
     }
     IOReturn reportWriteProtection(bool *value) override
     {
-        *value = true;
-        return kIOReturnSuccess;
-    }
-    IOReturn doSynchronizeCache() override { return online ? kIOReturnSuccess : kIOReturnNotReady; }
-    IOReturn doSynchronize(UInt64, UInt64, IOOptionBits) override
-    {
-        return online ? kIOReturnSuccess : kIOReturnNotReady;
-    }
-    IOReturn getWriteCacheState(bool *value) override
-    {
         *value = false;
         return kIOReturnSuccess;
     }
-    IOReturn setWriteCacheState(bool) override { return kIOReturnUnsupported; }
+    IOReturn doSynchronizeCache() override
+    {
+        if (!online) return kIOReturnNotReady;
+        return storeFlush() ? kIOReturnSuccess : kIOReturnIOError;
+    }
+    IOReturn doSynchronize(UInt64, UInt64, IOOptionBits) override
+    {
+        if (!online) return kIOReturnNotReady;
+        return storeFlush() ? kIOReturnSuccess : kIOReturnIOError;
+    }
+    IOReturn getWriteCacheState(bool *value) override
+    {
+        if (!value) return kIOReturnBadArgument;
+        if (!online || !extCsdRead) return kIOReturnNotReady;
+        *value = (extCsdCacheCtrl & 1U) != 0;
+        return kIOReturnSuccess;
+    }
+    IOReturn setWriteCacheState(bool value) override
+    {
+        if (!online || !extCsdRead) return kIOReturnNotReady;
+        return value == ((extCsdCacheCtrl & 1U) != 0)
+            ? kIOReturnSuccess : kIOReturnUnsupported;
+    }
     IOReturn doAsyncReadWrite(IOMemoryDescriptor *buffer, UInt64 block, UInt64 count,
                               IOStorageAttributes *attributes,
                               IOStorageCompletion *completion) override;
 
+    // Raw absolute-sector access for the persistent Data store.  The store
+    // window lies at the end of the userdata partition, outside every SHNGROOT
+    // window, so it cannot go through the public block range.  It shares this
+    // instance's transfer buffer and therefore takes the same request gate.
+    bool storeRead(uint64_t lba, uint32_t blocks, void *destination);
+    bool storeWrite(uint64_t lba, uint32_t blocks, const void *source);
+    bool storeFlush();
+    bool storeOnline() const { return online; }
+
 private:
+    bool commandNoData(uint32_t commandIndex, uint64_t argument);
     IOMemoryMap *mapping = nullptr;
     IOBufferMemoryDescriptor *descriptorMemory = nullptr;
     IOBufferMemoryDescriptor *transferMemory = nullptr;
@@ -300,6 +351,9 @@ private:
     uint64_t userdataBlocks = 0;       // sectors of the userdata partition
     bool windowPublished = false;      // publishing the SHNGROOT OS window
     bool online = false;
+    bool extCsdRead = false;
+    uint8_t extCsdCacheCtrl = 0;
+    bool transferWrite = false;   // next data command moves data card<-host
     bool ownsDevice = false;
     uint32_t lastStatus = 0;
     uint32_t lastPresentState = 0;
@@ -357,10 +411,9 @@ private:
     bool waitCommandIdle(uint32_t milliseconds);
     bool dataCommand(uint32_t commandIndex, uint64_t argument, uint32_t blocks = 1);
     bool setBlockCountLocked(uint32_t blocks);
-    bool switchBusWidthLocked(uint32_t width);
-    bool readAheadBlocks(uint64_t lba, uint32_t blocks, void *out);
     bool dataCommandLocked(uint32_t commandIndex, uint64_t argument, uint32_t blocks);
     bool readSector(uint64_t emmcLba);
+    bool writeBlocks(uint64_t emmcLba, uint32_t blocks);
     bool readBlocks(uint64_t emmcLba, uint32_t blocks);
     bool verifyMultiBlock();
     bool readExtCsd();
@@ -376,6 +429,66 @@ private:
 OSDefineMetaClassAndStructors(NativeSdhciBlock, IOBlockStorageDevice)
 
 namespace {
+
+// Geometry of the persistent Data store.  RamBlock asks for a window of
+// 4096-byte blocks at the end of the userdata partition; the driver is the
+// only party that knows the GPT and the SHNGROOT image extent.  The window
+// stays below sheng-log-reserve (default 1024 MiB) and above the flashed root
+// image plus a 4 MiB guard, exactly as the UFS boards do.
+struct BbkStoreGeometry {
+    bool valid;
+    uint64_t userdataFirst;   // 512-byte sectors
+    uint64_t userdataLast;    // 512-byte sectors, inclusive
+    uint64_t imageBytes;      // SHNGROOT image_bytes
+    uint64_t gptEntriesLba;
+    uint32_t gptEntryCount;
+    uint32_t gptEntrySize;
+    uint32_t gptHeaderCrc;
+    uint32_t gptEntriesCrc;
+};
+BbkStoreGeometry gBbkStoreGeometry = {};
+NativeSdhciBlock *gBbkStoreHost = nullptr;
+uint64_t gBbkStoreFirstBlock4k = 0;
+uint64_t gBbkStoreBlocks4k = 0;
+
+uint32_t bbkStoreCrc32(const uint8_t *data, size_t bytes)
+{
+    uint32_t crc = 0xffffffffU;
+    for (size_t i = 0; i < bytes; ++i) {
+        crc ^= data[i];
+        for (unsigned bit = 0; bit < 8; ++bit) {
+            crc = (crc >> 1) ^ (0xedb88320U & (0U - (crc & 1)));
+        }
+    }
+    return ~crc;
+}
+
+unsigned bbkStoreMode()
+{
+    static int cached = -1;
+    if (cached < 0) {
+        uint32_t value = 0;
+        if (!PE_parse_boot_argn("sheng-data-persist", &value, sizeof(value))) {
+            if (!PE_parse_boot_argn("bbk-data-persist", &value, sizeof(value))) {
+                value = 0;
+            }
+        }
+        if (value > 2) {
+            value = 0;
+        }
+        cached = static_cast<int>(value);
+    }
+    return static_cast<unsigned>(cached);
+}
+
+uint64_t bbkStoreReserveBytes()
+{
+    uint32_t mib = 1024;
+    if (!PE_parse_boot_argn("sheng-log-reserve", &mib, sizeof(mib)) || mib > 16384) {
+        mib = 1024;
+    }
+    return static_cast<uint64_t>(mib) << 20;
+}
 
 // Flatten the NUL-separated compatible list for the boot log.
 void formatCompatible(OSData *compatible, char *buffer, size_t size)
@@ -456,15 +569,19 @@ IOService *NativeSdhciBlock::probe(IOService *provider, SInt32 *score)
 
 bool NativeSdhciBlock::waitCommandIdle(uint32_t milliseconds)
 {
-    for (uint32_t waited = 0; waited < milliseconds; ++waited) {
+    // 20 us granularity: the previous 1 ms step added up to a full millisecond
+    // to every single command, which is most of the cost of a 4 KiB metadata
+    // read on this controller.
+    const uint32_t spins = milliseconds * 50;
+    for (uint32_t spin = 0; spin < spins; ++spin) {
         if ((read32(kPresentState) & (kPresentCmdInhibit | kPresentDatInhibit)) == 0) {
             return true;
         }
-        if (traceCmd && verboseCmd && (waited == 20)) {
+        if (traceCmd && verboseCmd && (spin == 50)) {
             IOLog("NativeSdhciBlock: waitCommandIdle slow after %ums present=0x%08x idx=%u\n",
-                  waited, read32(kPresentState), cmdSectorIndex);
+                  spin / 50, read32(kPresentState), cmdSectorIndex);
         }
-        IODelay(1000);
+        IODelay(20);
     }
     return false;
 }
@@ -472,7 +589,7 @@ bool NativeSdhciBlock::waitCommandIdle(uint32_t milliseconds)
 bool NativeSdhciBlock::dataCommand(uint32_t commandIndex, uint64_t argument, uint32_t blocks)
 {
     if (!ownsDevice || !registers || !blocks || blocks > kMaxReadBlocks ||
-        (blocks > 1 && commandIndex != 18)) return false;
+        (blocks > 1 && commandIndex != 18 && commandIndex != 25)) return false;
     IOLock *lock = controllerLock();
     if (!lock) return false;
     // Lock lines stay at the 64-sector sampling rate even inside the last-128
@@ -492,7 +609,7 @@ bool NativeSdhciBlock::dataCommand(uint32_t commandIndex, uint64_t argument, uin
     }
     uint64_t lockNs = 0;
     absolutetime_to_nanoseconds(mach_absolute_time() - lockStart, &lockNs);
-    if (sampled || verbose || (lockNs >= 5000000ULL)) {
+    if (sampled || verbose || (lockNs >= 200000000ULL)) {
         IOLog("NativeSdhciBlock: cmd%u lock acquired ns=%llu lba=0x%llx ps=0x%08x idx=%u\n",
               commandIndex, (unsigned long long)lockNs, argument,
               read32(kPresentState), cmdSectorIndex);
@@ -520,38 +637,6 @@ bool NativeSdhciBlock::dataCommand(uint32_t commandIndex, uint64_t argument, uin
         IOLockUnlock(lock);
     }
     return ok;
-}
-
-bool NativeSdhciBlock::switchBusWidthLocked(uint32_t width)
-{
-    if (!waitCommandIdle(2000)) return false;
-    const uint32_t value = (width == 8) ? 2u : 1u;
-    write32(kNormalIntSignal, 0);
-    write32(kNormalIntEnable, 0xFFFFFFFFU);
-    write32(kNormalIntStatus, 0xFFFFFFFFU);
-    // MMC SWITCH (CMD6): access=3 write byte, index=183 BUS_WIDTH.
-    write32(kArgument, (3U << 24) | (183U << 16) | (value << 8));
-    write32(kTransferMode, (6U << 24) | (kCommandDataPresent & ~0x00200000U));
-    bool finished = false;
-    uint32_t status = 0;
-    for (uint32_t spin = 0; spin < 20000; ++spin) {
-        status = read32(kNormalIntStatus);
-        if (status & (kIntError | kIntCommandComplete)) { finished = true; break; }
-        IODelay(10);
-    }
-    write32(kNormalIntStatus, 0xFFFFFFFFU);
-    write32(kNormalIntEnable, 0);
-    if (!finished || (status & kIntError)) {
-        IOLog("NativeSdhciBlock: bus width %u switch failed status=0x%08x\n", width, status);
-        return false;
-    }
-    if (width == 8) {
-        write16(kHostControl2, static_cast<uint16_t>(read16(kHostControl2) | 0x0020U));
-    } else {
-        write8(kHostControl1, static_cast<uint8_t>(read8(kHostControl1) | 0x02U));
-    }
-    IOLog("NativeSdhciBlock: bus width set to %u-bit\n", width);
-    return true;
 }
 
 bool NativeSdhciBlock::setBlockCountLocked(uint32_t blocks)
@@ -598,7 +683,7 @@ bool NativeSdhciBlock::dataCommandLocked(uint32_t commandIndex, uint64_t argumen
                                                    transferPhysical, blocks);
     if (!descriptors) return false;
     cacheClean(descriptor, descriptors * kBbkAdmaWordsPerDescriptor * sizeof(uint32_t));
-    cacheInvalidate(data, transferBytes);
+    if (transferWrite) cacheClean(data, transferBytes); else cacheInvalidate(data, transferBytes);
 
     // Stock sdhcr11_prepare_data: select the vendor ADMA engine, ADMA2 with
     // 64-bit descriptors, and clear the vendor bit that forces 32-bit mode.
@@ -641,7 +726,7 @@ bool NativeSdhciBlock::dataCommandLocked(uint32_t commandIndex, uint64_t argumen
     dmaBarrier();
 
     // eMMC uses CMD23's predefined count, not the SD AUTO_CMD12 policy.
-    const uint32_t mode = kTransferModeRead | (blocks > 1 ? 0x22U : 0U);
+    const uint32_t mode = (transferWrite ? kTransferModeWrite : kTransferModeRead) | (blocks > 1 ? 0x22U : 0U);
     write32(kTransferMode, ((commandIndex & 0x3FU) << 24) | kCommandDataPresent | mode);
     if (traceSampled() || verbose) {
         IOLog("NativeSdhciBlock: cmd%u issued lba=0x%llx ps=0x%08x idx=%u\n", commandIndex, argument,
@@ -698,6 +783,14 @@ bool NativeSdhciBlock::dataCommandLocked(uint32_t commandIndex, uint64_t argumen
         IOLog("NativeSdhciBlock: cmd %u lba 0x%llx failed status=0x%08x err=0x%04x adma=0x%02x ps=0x%08x resp=0x%08x\n",
               commandIndex, argument, lastStatus, static_cast<unsigned>(lastError),
               static_cast<unsigned>(lastAdmaError), lastPresentState, response);
+        // One failed data command must not wedge the controller for the rest of
+        // the boot: reset the command and data lines and wait for the reset to
+        // self-clear so the next request sees a clean state.
+        write8(kSoftwareReset, 0x03);
+        for (uint32_t resetSpin = 0; resetSpin < 2000; ++resetSpin) {
+            if ((read8(kSoftwareReset) & 0x03U) == 0) break;
+            IODelay(100);
+        }
         return false;
     }
     return true;
@@ -738,82 +831,20 @@ bool NativeSdhciBlock::readSector(uint64_t emmcLba)
     return true;
 }
 
-namespace {
-// One-slot read-ahead: the file system asks for 4 KB at a time and every
-// command costs about 300 us of controller time, so a boot spends minutes in
-// command overhead.  A 256 KB window turns most of those into memory copies.
-constexpr uint32_t kReadAheadBlocks = 512;
-uint8_t gReadAhead[kReadAheadBlocks * kBlockBytes];
-uint64_t gReadAheadStart;
-uint32_t gReadAheadBlocks;
-uint32_t gReadAheadHits, gReadAheadMisses;
-IOLock *gReadAheadLock;
-const void *gReadAheadOwner;
-}  // namespace
-
-bool NativeSdhciBlock::readAheadBlocks(uint64_t lba, uint32_t blocks, void *out)
+bool NativeSdhciBlock::writeBlocks(uint64_t emmcLba, uint32_t blocks)
 {
-    if (!gReadAheadLock) {
-        gReadAheadLock = IOLockAlloc();
-        if (!gReadAheadLock) return false;
-    }
-    const uint64_t bytes = (uint64_t)blocks * kBlockBytes;
-    IOLockLock(gReadAheadLock);
-    // Two SHNGROOT windows share this driver class, so a hit must belong to the
-    // same block device that filled the window.
-    if (gReadAheadBlocks && gReadAheadOwner == this && lba >= gReadAheadStart &&
-        lba + blocks <= gReadAheadStart + gReadAheadBlocks) {
-        memcpy(out, gReadAhead + (lba - gReadAheadStart) * kBlockBytes, bytes);
-        ++gReadAheadHits;
-        IOLockUnlock(gReadAheadLock);
-        return true;
-    }
-    ++gReadAheadMisses;
-    gReadAheadBlocks = 0;
-    const uint64_t start = lba & ~(uint64_t)(kReadAheadBlocks - 1);
-    const bool ok = dataCommand(18, start, kReadAheadBlocks);
-    if (!ok) {
-        IOLockUnlock(gReadAheadLock);
-        return false;
-    }
-    memcpy(gReadAhead, sectorData(), kReadAheadBlocks * kBlockBytes);
-    gReadAheadStart = start;
-    gReadAheadOwner = this;
-    gReadAheadBlocks = kReadAheadBlocks;
-    memcpy(out, gReadAhead + (lba - start) * kBlockBytes, bytes);
-    IOLockUnlock(gReadAheadLock);
-    return true;
+    if (!blocks || blocks > kBbkAdmaMaximumBlocks) return false;
+    transferWrite = true;
+    const bool ok = dataCommand(blocks > 1 ? 25U : 24U, emmcLba, blocks);
+    transferWrite = false;
+    return ok;
 }
-
 bool NativeSdhciBlock::readBlocks(uint64_t lba, uint32_t blocks)
 {
     const uint64_t bbkStart = mach_absolute_time();
-    {
-        static bool widthTried = false;
-        if (!widthTried) {
-            widthTried = true;
-            unsigned width = 0;
-            PE_parse_boot_argn("bbk-emmc-bus", &width, sizeof(width));
-            if (width == 4 || width == 8) {
-                IOLock *lock = controllerLock();
-                if (lock) {
-                    IOLockLock(lock);
-                    switchBusWidthLocked(width);
-                    IOLockUnlock(lock);
-                }
-            }
-        }
-    }
-    {
-        unsigned cache = 0;
-        PE_parse_boot_argn("bbk-emmc-cache", &cache, sizeof(cache));
-        if (cache == 1 && blocks < kReadAheadBlocks) {
-            if (readAheadBlocks(lba, blocks, const_cast<uint8_t *>(sectorData()))) {
-                __atomic_fetch_add(&native_sdhci_read_requests, 1, __ATOMIC_RELAXED);
-                return true;
-            }
-        }
-    }
+    if (blocks == 1) return readSector(lba);
+    // Preserve the controller's bootloader-established bus-width and timing;
+    // this driver has no qualified card/host switching transaction.
     cmdSectorIndex += blocks;
     if (!dataCommand(18, lba, blocks)) {
         __atomic_fetch_add(&native_sdhci_read_failures, 1, __ATOMIC_RELAXED);
@@ -835,6 +866,84 @@ bool NativeSdhciBlock::readBlocks(uint64_t lba, uint32_t blocks)
         }
     }
     return true;
+}
+
+// One no-data command with an R1b response (CMD6 SWITCH and the cache flush
+// use this shape).  The controller is polled like every other command here.
+bool NativeSdhciBlock::commandNoData(uint32_t commandIndex, uint64_t argument)
+{
+    if (!ownsDevice || !registers) return false;
+    IOLock *lock = controllerLock();
+    if (!lock) return false;
+    IOLockLock(lock);
+    bool ok = false;
+    if (waitCommandIdle(2000)) {
+        write32(kNormalIntSignal, 0);
+        write32(kNormalIntEnable, 0xFFFFFFFFU);
+        write32(kNormalIntStatus, 0xFFFFFFFFU);
+        write32(kArgument, static_cast<uint32_t>(argument));
+        // R1b: 48-bit response with CRC/index and the busy signal after it.
+        write32(kTransferMode, ((commandIndex & 0x3FU) << 24) | 0x001B0000U);
+        uint32_t status = 0;
+        for (uint32_t spin = 0; spin < 400000; ++spin) {
+            status = read32(kNormalIntStatus);
+            if (status & (kIntError | kIntCommandComplete)) break;
+            IODelay(10);
+        }
+        const uint32_t response = read32(kResponse);
+        // Command completion precedes the R1b busy phase.  Keep the status
+        // latched until DAT0 clears so a busy-phase timeout is not discarded.
+        const bool idle = (status & kIntCommandComplete) && !(status & kIntError) &&
+            !(response & (0xFFF9A000U | kR1SwitchError)) && waitCommandIdle(4000);
+        const uint32_t finalStatus = read32(kNormalIntStatus);
+        const uint16_t error = read16(kErrorIntStatus);
+        write32(kNormalIntStatus, 0xFFFFFFFFU);
+        write32(kNormalIntEnable, 0);
+        ok = idle && !(finalStatus & kIntError);
+        if (!ok) {
+            IOLog("NativeSdhciBlock: cmd%u no-data failed status=0x%08x err=0x%04x resp=0x%08x ps=0x%08x\n",
+                  commandIndex, finalStatus, static_cast<unsigned>(error),
+                  response, read32(kPresentState));
+        }
+    }
+    IOLockUnlock(lock);
+    return ok;
+}
+
+// Raw store access for the RamBlock overlay.  Absolute 512-byte sectors; the
+// caller owns the gate through these wrappers so the shared transfer buffer is
+// never reused mid-command.
+bool NativeSdhciBlock::storeRead(uint64_t lba, uint32_t blocks, void *destination)
+{
+    if (!online || !blocks || blocks > kMaxReadBlocks || !destination) return false;
+    IOLockLock(gate);
+    const bool ok = readBlocks(lba, blocks);
+    if (ok) memcpy(destination, sectorData(), static_cast<size_t>(blocks) * kBlockBytes);
+    IOLockUnlock(gate);
+    return ok;
+}
+
+bool NativeSdhciBlock::storeWrite(uint64_t lba, uint32_t blocks, const void *source)
+{
+    if (!online || !blocks || blocks > kMaxReadBlocks || !source) return false;
+    IOLockLock(gate);
+    memcpy(const_cast<uint8_t *>(sectorData()), source, static_cast<size_t>(blocks) * kBlockBytes);
+    const bool ok = writeBlocks(lba, blocks);
+    IOLockUnlock(gate);
+    return ok;
+}
+
+bool NativeSdhciBlock::storeFlush()
+{
+    if (!online || !gate || !extCsdRead) return false;
+    IOLockLock(gate);
+    const bool ok = online &&
+        (((extCsdCacheCtrl & 1U) == 0) ||
+         // MMC SWITCH: access=3 (write byte), EXT_CSD_FLUSH_CACHE (32), value 1.
+         commandNoData(6, (3ULL << 24) | (static_cast<uint64_t>(kExtCsdFlushCache) << 16) |
+                              (1ULL << 8)));
+    IOLockUnlock(gate);
+    return ok;
 }
 
 bool NativeSdhciBlock::verifyMultiBlock()
@@ -865,13 +974,16 @@ bool NativeSdhciBlock::readExtCsd()
     uint32_t sectors = 0;
     memcpy(&sectors, data + 212, sizeof(sectors));
     native_sdhci_ext_csd_sectors = sectors;
-    if (sectors != 0 && sectors != 0xFFFFFFFFU) {
-        native_sdhci_ext_csd_ok = 1;
-    }
+    // Record the card's write-cache state per host instance.  The OS and
+    // SystemOS devices each probe this shared card independently.
+    extCsdCacheCtrl = data[kExtCsdCacheCtrl];
+    native_sdhci_ext_csd_cache = extCsdCacheCtrl;
+    extCsdRead = sectors != 0 && sectors != 0xFFFFFFFFU;
+    if (extCsdRead) native_sdhci_ext_csd_ok = 1;
     IOLog("NativeSdhciBlock: EXT_CSD rev=0x%02x sec_count=0x%x (%llu MiB)\n",
           static_cast<unsigned>(data[192]), sectors,
           (static_cast<uint64_t>(sectors) * kBlockBytes) >> 20);
-    return native_sdhci_ext_csd_ok != 0;
+    return extCsdRead;
 }
 
 bool NativeSdhciBlock::readGptHeader()
@@ -889,14 +1001,23 @@ bool NativeSdhciBlock::readGptHeader()
     uint64_t entryLba = 0;
     uint32_t entryCount = 0;
     uint32_t entrySize = 0;
+    uint32_t headerCrc = 0;
+    uint32_t entriesCrc = 0;
     memcpy(&alternateLba, sectorData() + 32, sizeof(alternateLba));
     memcpy(&firstUsable, sectorData() + 40, sizeof(firstUsable));
     memcpy(&lastUsable, sectorData() + 48, sizeof(lastUsable));
     memcpy(&entryLba, sectorData() + 72, sizeof(entryLba));
     memcpy(&entryCount, sectorData() + 80, sizeof(entryCount));
     memcpy(&entrySize, sectorData() + 84, sizeof(entrySize));
-    IOLog("NativeSdhciBlock: GPT first=0x%llx last=0x%llx alt=0x%llx entries@0x%llx count=%u size=%u\n",
-          firstUsable, lastUsable, alternateLba, entryLba, entryCount, entrySize);
+    memcpy(&headerCrc, sectorData() + 16, sizeof(headerCrc));
+    memcpy(&entriesCrc, sectorData() + 88, sizeof(entriesCrc));
+    gBbkStoreGeometry.gptEntriesLba = entryLba;
+    gBbkStoreGeometry.gptEntryCount = entryCount;
+    gBbkStoreGeometry.gptEntrySize = entrySize;
+    gBbkStoreGeometry.gptHeaderCrc = headerCrc;
+    gBbkStoreGeometry.gptEntriesCrc = entriesCrc;
+    IOLog("NativeSdhciBlock: GPT first=0x%llx last=0x%llx alt=0x%llx entries@0x%llx count=%u size=%u hcrc=0x%08x ecrc=0x%08x\n",
+          firstUsable, lastUsable, alternateLba, entryLba, entryCount, entrySize, headerCrc, entriesCrc);
     return true;
 }
 
@@ -1006,6 +1127,12 @@ bool NativeSdhciBlock::readRootLayout()
     memcpy(&imageBytes, manifestBlock + 16, sizeof(imageBytes));
     IOLog("NativeSdhciBlock: root layout SHNGROOT v%u entries=%u image_bytes=%llu\n",
           version, count, imageBytes);
+    if (version == 1 && count && count <= kMaxEntries && strcmp(windowName, "OS") == 0) {
+        gBbkStoreGeometry.valid = true;
+        gBbkStoreGeometry.userdataFirst = userdataFirstLba;
+        gBbkStoreGeometry.userdataLast = native_sdhci_userdata_last;
+        gBbkStoreGeometry.imageBytes = imageBytes;
+    }
     if (version != 1 || count == 0 || count > kMaxEntries) {
         IOLog("NativeSdhciBlock: unusable SHNGROOT header\n");
         return false;
@@ -1045,6 +1172,8 @@ bool NativeSdhciBlock::readRootLayout()
         native_sdhci_window_blocks = blocks;
         IOLog("NativeSdhciBlock: window %s offset=0x%llx size=%llu blocks=0x%llx -> base_lba=0x%llx\n",
               windowName, offset, size, blocks, partitionFirstLba);
+        IOLock *manifest = manifestLock();
+        IOLockLock(manifest);
         for (unsigned slot = 0; slot < 2; ++slot) {
             if (!gBbkWindowManifests[slot].valid || strcmp(gBbkWindowManifests[slot].name, windowName) == 0) {
                 strlcpy(gBbkWindowManifests[slot].name, windowName,
@@ -1054,6 +1183,7 @@ bool NativeSdhciBlock::readRootLayout()
                 break;
             }
         }
+        IOLockUnlock(manifest);
         return true;
     }
     IOLog("NativeSdhciBlock: SHNGROOT has no %s window\n", windowName);
@@ -1111,6 +1241,29 @@ bool NativeSdhciBlock::start(IOService *provider)
     if (!IOBlockStorageDevice::start(provider)) {
         IOLog("NativeSdhciBlock: IOBlockStorageDevice::start failed\n");
         return false;
+    }
+    // Publish the same device characteristics a real internal eMMC reports.
+    // Without "Medium Type = Solid State" the boot mount helper treats this
+    // transport as a RAM disk, takes its "encountered ramdisk" path and
+    // covers /private/var with a volatile tmpfs.
+    {
+        OSDictionary *characteristics = OSDictionary::withCapacity(4);
+        if (characteristics) {
+            OSString *vendor = OSString::withCString("Unisoc");
+            OSString *product = OSString::withCString("UMS512 SDHCI eMMC");
+            OSString *revision = OSString::withCString("SDHCR11");
+            OSString *medium = OSString::withCString(kIOPropertyMediumTypeSolidStateKey);
+            if (vendor) characteristics->setObject(kIOPropertyVendorNameKey, vendor);
+            if (product) characteristics->setObject(kIOPropertyProductNameKey, product);
+            if (revision) characteristics->setObject(kIOPropertyProductRevisionLevelKey, revision);
+            if (medium) characteristics->setObject(kIOPropertyMediumTypeKey, medium);
+            setProperty(kIOPropertyDeviceCharacteristicsKey, characteristics);
+            OSSafeReleaseNULL(medium);
+            OSSafeReleaseNULL(revision);
+            OSSafeReleaseNULL(product);
+            OSSafeReleaseNULL(vendor);
+            characteristics->release();
+        }
     }
     if (provider->getResources() != kIOReturnSuccess) {
         IOLog("NativeSdhciBlock: the platform device has no memory resource\n");
@@ -1199,6 +1352,13 @@ bool NativeSdhciBlock::start(IOService *provider)
     online = true;
     native_sdhci_ready = 1;
     native_sdhci_sectors = capacity;
+    // The persistent store is anchored on the instance that publishes the OS
+    // window; it is the one whose start() has already read the SHNGROOT layout
+    // and the GPT.  Both instances share the controller lock, so using this
+    // one for absolute store I/O cannot race the SystemOS instance.
+    if (strcmp(windowName, "OS") == 0) {
+        gBbkStoreHost = this;
+    }
     if (windowPublished) {
         IOLog("NativeSdhciBlock: block device online, 0x%llx blocks of %u bytes (%s window)\n",
               capacity, kBlockBytes, windowName);
@@ -1218,7 +1378,8 @@ IOReturn NativeSdhciBlock::doAsyncReadWrite(IOMemoryDescriptor *buffer, UInt64 b
         buffer->getLength() < count * kBlockBytes) {
         return kIOReturnBadArgument;
     }
-    if (buffer->getDirection() != kIODirectionIn) {
+    const bool isWrite = (buffer->getDirection() == kIODirectionOut);
+    if (!isWrite && buffer->getDirection() != kIODirectionIn) {
         return kIOReturnNotWritable;
     }
     uint64_t actual = 0;
@@ -1228,7 +1389,7 @@ IOReturn NativeSdhciBlock::doAsyncReadWrite(IOMemoryDescriptor *buffer, UInt64 b
     // progress and completes.  Small requests stay silent.
     static uint32_t s_traceBudget = 6000;
     const bool trace = gBbkSdhciVerbose && (count >= 64) && (s_traceBudget > 0);
-    const uint32_t reqId = ++g_reqSeq;
+    const uint32_t reqId = __atomic_add_fetch(&g_reqSeq, 1, __ATOMIC_RELAXED);
     uint64_t nextProgress = 0;
     if (trace) {
         s_traceBudget--;
@@ -1265,23 +1426,20 @@ IOReturn NativeSdhciBlock::doAsyncReadWrite(IOMemoryDescriptor *buffer, UInt64 b
         const uint64_t remainingBlocks = (count * kBlockBytes - actual) / kBlockBytes;
         const uint32_t blocksNow = static_cast<uint32_t>(remainingBlocks < batchBlocks ? remainingBlocks : batchBlocks);
         const uint32_t bytesNow = blocksNow * kBlockBytes;
-        if (!readBlocks(partitionFirstLba + block + actual / kBlockBytes, blocksNow)) {
-            if (trace) {
-                IOLog("NativeSdhciBlock: req %s readSector failed lba=0x%llx\n",
-                      windowName, partitionFirstLba + block + actual / kBlockBytes);
-            }
-            result = kIOReturnIOError;
-            break;
-        }
-        if (buffer->writeBytes(actual, sectorData(), bytesNow) != bytesNow) {
-            if (trace) {
-                IOLog("NativeSdhciBlock: req %s writeBytes failed at 0x%llx\n",
-                      windowName, actual);
-            }
-            result = kIOReturnIOError;
-            break;
-        }
-        actual += bytesNow;
+          const bool ioOk = isWrite
+              ? (buffer->readBytes(actual, const_cast<uint8_t *>(sectorData()), bytesNow) == bytesNow &&
+                 writeBlocks(partitionFirstLba + block + actual / kBlockBytes, blocksNow))
+              : (readBlocks(partitionFirstLba + block + actual / kBlockBytes, blocksNow) &&
+                 buffer->writeBytes(actual, sectorData(), bytesNow) == bytesNow);
+          if (!ioOk) {
+              if (trace) {
+                  IOLog("NativeSdhciBlock: req %s io failed lba=0x%llx at 0x%llx\n",
+                        windowName, partitionFirstLba + block + actual / kBlockBytes, actual);
+              }
+              result = kIOReturnIOError;
+              break;
+          }
+          actual += bytesNow;
         if (trace && actual >= nextProgress) {
             IOLog("NativeSdhciBlock: req %s progress 0x%llx/0x%llx\n",
                   windowName, actual, count * kBlockBytes);
@@ -1380,6 +1538,8 @@ extern "C" int native_verified_block_manifest_sha384(dev_t device, const char *u
         return 0;
     }
     const char *window = (strcmp(uuid, kSystemOsUuid) == 0) ? "SystemOS" : "OS";
+    IOLock *manifest = manifestLock();
+    IOLockLock(manifest);
     for (unsigned slot = 0; slot < 2; ++slot) {
         if (!gBbkWindowManifests[slot].valid || strcmp(gBbkWindowManifests[slot].name, window) != 0) {
             continue;
@@ -1388,8 +1548,10 @@ extern "C" int native_verified_block_manifest_sha384(dev_t device, const char *u
         SHA384_Init(&context);
         SHA384_Update(&context, gBbkWindowManifests[slot].bytes, sizeof(gBbkWindowManifests[slot].bytes));
         SHA384_Final(digest, &context);
+        IOLockUnlock(manifest);
         return 1;
     }
+    IOLockUnlock(manifest);
     return 0;
 }
 
@@ -1471,4 +1633,178 @@ extern "C" int native_verified_block_volume_device(const char *uuid, dev_t *devi
     *device = candidate;
     strlcpy(path, candidatePath, size);
     return 1;
+}
+
+// ---- Persistent Data store (native_ufs_store interface) --------------------
+//
+// RamBlock's PersistOverlay stores the Data pages a boot changes in a window at
+// the end of the userdata partition and applies them on top of the immutable
+// seed on the next boot.  The core declares these six symbols weak; a board
+// provides them from its storage driver.  This is the same interface and the
+// same geometry rules as UniXNU's ShengUfs, with 512-byte eMMC sectors mapped
+// to the 4096-byte blocks the overlay uses.
+
+extern "C" unsigned native_ufs_store_mode(void)
+{
+    const unsigned mode = bbkStoreMode();
+    native_sdhci_store_mode = mode;
+    return mode;
+}
+
+extern "C" int native_ufs_store_open(uint64_t blocks, uint64_t *firstLba, const char **why)
+{
+    const char *reason = "";
+    int ok = 0;
+    const unsigned mode = bbkStoreMode();
+    native_sdhci_store_mode = mode;
+    if (!mode) {
+        reason = "off";
+    } else if (!gBbkStoreGeometry.valid || !gBbkStoreHost || !gBbkStoreHost->storeOnline()) {
+        reason = "no root layout";
+    } else if (gBbkStoreBlocks4k) {
+        reason = "already open";
+    } else {
+        const uint64_t firstByte = gBbkStoreGeometry.userdataFirst * kBlockBytes;
+        // The GPT partition end is 512-byte aligned, not 4096-byte aligned
+        // (this board's userdata ends at 0x...E00).  Round the window end down
+        // to a 4 KiB boundary; the last partial block stays unused.
+        const uint64_t endByte = ((gBbkStoreGeometry.userdataLast + 1) * kBlockBytes) & ~4095ULL;
+        const uint64_t partition = endByte > firstByte ? endByte - firstByte : 0;
+        const uint64_t reserve = bbkStoreReserveBytes();
+        const uint64_t image = (gBbkStoreGeometry.imageBytes + 4095ULL) & ~4095ULL;
+        if (!blocks || !partition || blocks > partition / 4096ULL) {
+            reason = "size";
+        } else {
+            const uint64_t need = blocks * 4096ULL;
+            if (reserve >= partition || need > partition - reserve) {
+                reason = "size";
+            } else {
+                const uint64_t start = endByte - reserve - need;
+                if (start < firstByte + image + (4ULL << 20)) {
+                    reason = "overlaps the root image";
+                } else if ((start & 4095ULL) != 0) {
+                    reason = "alignment";
+                } else {
+                    gBbkStoreFirstBlock4k = start / 4096ULL;
+                    gBbkStoreBlocks4k = blocks;
+                    if (firstLba) {
+                        *firstLba = gBbkStoreFirstBlock4k;
+                    }
+                    __atomic_fetch_add(&native_sdhci_store_opens, 1, __ATOMIC_RELAXED);
+                    native_sdhci_store_first_lba = gBbkStoreFirstBlock4k;
+                    native_sdhci_store_blocks = blocks;
+                    IOLog("bbk data: persist mode=%u window lba=0x%llx blocks=%llu (%llu MiB) reserve=%llu MiB image=%llu MiB\n",
+                          mode, static_cast<unsigned long long>(gBbkStoreFirstBlock4k),
+                          static_cast<unsigned long long>(blocks),
+                          static_cast<unsigned long long>((blocks * 4096ULL) >> 20),
+                          static_cast<unsigned long long>(reserve >> 20),
+                          static_cast<unsigned long long>(image >> 20));
+                    ok = 1;
+                }
+            }
+        }
+    }
+    if (!ok) {
+        IOLog("bbk data: persist window refused: %s (mode=%u blocks=%llu)\n", reason, mode,
+              static_cast<unsigned long long>(blocks));
+    }
+    if (why) {
+        *why = reason;
+    }
+    return ok;
+}
+
+static int bbkStoreTransfer(uint64_t relative, uint32_t blocks, void *destination,
+                            const void *source, bool write)
+{
+    if (!gBbkStoreBlocks4k || !gBbkStoreHost || !blocks || relative >= gBbkStoreBlocks4k ||
+        blocks > gBbkStoreBlocks4k - relative) {
+        return 0;
+    }
+    const uint32_t chunkMax = kMaxReadBlocks / 8;   // 4 KiB blocks per command
+    while (blocks) {
+        const uint32_t chunk = blocks > chunkMax ? chunkMax : blocks;
+        const uint64_t lba = (gBbkStoreFirstBlock4k + relative) * 8ULL;
+        const bool ok = write
+            ? gBbkStoreHost->storeWrite(lba, chunk * 8, source)
+            : gBbkStoreHost->storeRead(lba, chunk * 8, destination);
+        if (!ok) {
+            __atomic_fetch_add(&native_sdhci_store_errors, 1, __ATOMIC_RELAXED);
+            IOLog("bbk data: persist %s failed rel=0x%llx blocks=%u\n",
+                  write ? "write" : "read", static_cast<unsigned long long>(relative), chunk);
+            return 0;
+        }
+        if (write) {
+            __atomic_fetch_add(&native_sdhci_store_writes, 1, __ATOMIC_RELAXED);
+            source = static_cast<const uint8_t *>(source) + static_cast<size_t>(chunk) * 4096U;
+        } else {
+            __atomic_fetch_add(&native_sdhci_store_reads, 1, __ATOMIC_RELAXED);
+            destination = static_cast<uint8_t *>(destination) + static_cast<size_t>(chunk) * 4096U;
+        }
+        relative += chunk;
+        blocks -= chunk;
+    }
+    return 1;
+}
+
+extern "C" int native_ufs_store_read(uint64_t relative, uint32_t blocks, void *destination)
+{
+    if (!destination || bbkStoreMode() == 0) {
+        return 0;
+    }
+    return bbkStoreTransfer(relative, blocks, destination, nullptr, false);
+}
+
+extern "C" int native_ufs_store_write(uint64_t relative, uint32_t blocks, const void *source)
+{
+    if (!source || bbkStoreMode() != 2) {
+        return 0;
+    }
+    return bbkStoreTransfer(relative, blocks, nullptr, source, true);
+}
+
+// A board that lets the medium cache the page returns from this variant and
+// flushes in native_ufs_store_sync.  This controller writes with the eMMC
+// transfer path and already flushes in sync, so both entry points are equal.
+extern "C" int native_ufs_store_write_cached(uint64_t relative, uint32_t blocks, const void *source)
+{
+    return native_ufs_store_write(relative, blocks, source);
+}
+
+extern "C" int native_ufs_store_sync(void)
+{
+    if (bbkStoreMode() != 2 || !gBbkStoreBlocks4k || !gBbkStoreHost) {
+        return 0;
+    }
+    if (!gBbkStoreHost->storeFlush()) {
+        __atomic_fetch_add(&native_sdhci_store_errors, 1, __ATOMIC_RELAXED);
+        return 0;
+    }
+    return 1;
+}
+
+// 0 valid, 1 no geometry, 2 read failure, 3 no GPT signature, 4 bad header CRC.
+extern "C" unsigned native_ufs_store_gpt_check(void)
+{
+    if (!gBbkStoreGeometry.valid || !gBbkStoreHost) {
+        return 1;
+    }
+    uint8_t header[kBlockBytes] = {};
+    if (!gBbkStoreHost->storeRead(1, 1, header)) {
+        return 2;
+    }
+    if (memcmp(header, "EFI PART", 8) != 0) {
+        return 3;
+    }
+    uint32_t headerSize = 0;
+    uint32_t headerCrc = 0;
+    memcpy(&headerSize, header + 12, sizeof(headerSize));
+    memcpy(&headerCrc, header + 16, sizeof(headerCrc));
+    if (headerSize < 92 || headerSize > kBlockBytes) {
+        return 4;
+    }
+    uint8_t copy[kBlockBytes];
+    memcpy(copy, header, sizeof(copy));
+    memset(copy + 16, 0, 4);
+    return bbkStoreCrc32(copy, headerSize) == headerCrc ? 0 : 4;
 }

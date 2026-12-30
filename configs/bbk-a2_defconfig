@@ -7,6 +7,8 @@
 CONFIG_XNU_BUILD_ARCHIVES=y
 CONFIG_XNU_ARMVIRT_PLATFORM=n
 CONFIG_XNU_ARM_DT_PLATFORM=y
+# A2 has no /pram panic buffer; do not use the BCM2837 static panic address.
+CONFIG_XNU_DT_PANIC_REGION=y
 CONFIG_XNU_ARMCPU=y
 CONFIG_XNU_NATIVE_ARCH_TIMER=y
 CONFIG_XNU_NATIVE_PAN=y
@@ -40,9 +42,7 @@ CONFIG_XNU_NATIVE_SDHCI_BLOCK=y
 # scripts/prepare-preboot-tree.py after the seed is formatted.
 CONFIG_XNU_NATIVE_RAM_BLOCK=y
 CONFIG_XNU_OWNER_DATA_MOUNT=y
-# The Data volume now lives inside the OS window's own APFS container (role D,
-# built on the local macOS box), which is the form usermanagerd accepts.
-CONFIG_XNU_OWNER_DATA_VOLUME_UUID="491012DB-64E6-4248-8439-54D3B749D5EF"
+CONFIG_XNU_OWNER_DATA_VOLUME_UUID="11111111-2222-3333-4444-555555555555"
 
 # Offline-owner dyld shared cache path (milestone 8).
 #

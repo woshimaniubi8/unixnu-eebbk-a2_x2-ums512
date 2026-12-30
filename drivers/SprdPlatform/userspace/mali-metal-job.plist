@@ -13,7 +13,13 @@
 	<key>ProgramArguments</key>
 	<array>
 		<string>/private/var/ngpu/addons/native-metal-probe</string>
+		<string>/System/Library/Extensions/VivaMTLDriver.bundle</string>
+		<string>/System/Library/Extensions/native-metal-probe.metallib</string>
 	</array>
+	<key>StandardOutPath</key>
+	<string>/dev/console</string>
+	<key>StandardErrorPath</key>
+	<string>/dev/console</string>
 	<key>RunAtLoad</key>
 	<true/>
 </dict>

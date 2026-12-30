@@ -1,0 +1,99 @@
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -2082,4 +2082,7 @@
+ 		"com.apple.datamigrator", "datamigrator", "runningboardd",
+ 		"profiled", "usermanagerd",
++		"Preferences", "MobileSlideShow", "iconservicesagent",
++		"CollectionsPoster", "KaleidoscopePoster", "AegirPoster",
++		"WidgetRenderer_Default", "WidgetRenderer_Dark",
+ 	};
+ 	static unsigned int bbk_exec_counts[ARRAY_COUNT(bbk_exec_services)];
+@@ -2089,6 +2092,7 @@
+ 			if (os_atomic_load(&bbk_exec_counts[i], relaxed) < 8 &&
+ 			    os_atomic_inc_orig(&bbk_exec_counts[i], relaxed) < 8) {
+-				printf("A2 lifecycle exec pid=%d name=%s\n",
+-				    proc_getpid(p), bbk_exec_services[i]);
++				printf("A2 lifecycle exec pid=%d name=%s main_tid=%llu mh=0x%llx\n",
++				    proc_getpid(p), bbk_exec_services[i], (unsigned long long)thread_tid(thread),
++				    (unsigned long long)load_result.mach_header);
+ 			}
+ 			break;
+--- a/bsd/kern/kern_exit.c
++++ b/bsd/kern/kern_exit.c
+@@ -1924,4 +1924,7 @@
+ 		"datamigrator", "runningboardd", "containermanagerd",
+ 		"containermanagerd_system", "splashboardd", "cfprefsd",
++		"Preferences", "MobileSlideShow", "iconservicesagent",
++		"CollectionsPoster", "KaleidoscopePoster", "AegirPoster",
++		"WidgetRenderer_Default", "WidgetRenderer_Dark",
+ 	};
+ 	static unsigned int bbk_exit_counts[ARRAY_COUNT(bbk_exit_services)];
+@@ -1931,8 +1934,9 @@
+ 			if (os_atomic_load(&bbk_exit_counts[i], relaxed) < 8 &&
+ 			    os_atomic_inc_orig(&bbk_exit_counts[i], relaxed) < 8) {
+-				printf("A2 lifecycle exit pid=%d name=%s raw=0x%x status=%d signal=%d ns=%u code=0x%llx\n",
++				printf("A2 lifecycle exit pid=%d name=%s raw=0x%x status=%d signal=%d ns=%u code=0x%llx desc=%.148s\n",
+ 				    proc_getpid(p), bbk_exit_services[i], rv, WEXITSTATUS(rv), WTERMSIG(rv),
+ 				    PROC_HAS_EXITREASON(p) ? p->p_exit_reason->osr_namespace : 0,
+-				    PROC_HAS_EXITREASON(p) ? (unsigned long long)p->p_exit_reason->osr_code : 0ull);
++				    PROC_HAS_EXITREASON(p) ? (unsigned long long)p->p_exit_reason->osr_code : 0ull,
++				    PROC_HAS_EXITREASON(p) ? exit_reason_get_string_desc(p->p_exit_reason) : "none");
+ 			}
+ 			break;
+--- a/osfmk/arm64/sleh.c
++++ b/osfmk/arm64/sleh.c
+@@ -54,4 +54,6 @@
+ #include <kern/zalloc_internal.h>
+ #include <mach/exception.h>
++#include <mach/machine.h>
++#include <kern/processor.h>
+ #include <mach/message.h>
+ #include <mach/arm/traps.h>
+@@ -1717,5 +1719,20 @@
+ 	char bbk_abort_name[64] = {0};
+ 	proc_selfname(bbk_abort_name, (int)sizeof(bbk_abort_name));
+-	const bool bbk_trace_ui_fault = strcmp(bbk_abort_name, "backboardd") == 0 ||
++	/* A restart loop must not spend every launch printing a full stack. */
++	static const char *const bbk_desktop_peers[] = {
++		"Preferences", "MobileSlideShow", "iconservicesagent",
++		"CollectionsPoster", "KaleidoscopePoster", "AegirPoster",
++		"WidgetRenderer_Default", "WidgetRenderer_Dark",
++	};
++	static unsigned int bbk_faults[sizeof(bbk_desktop_peers) / sizeof(bbk_desktop_peers[0])];
++	bool bbk_desktop_fault = false;
++	for (size_t i = 0; i < sizeof(bbk_desktop_peers) / sizeof(bbk_desktop_peers[0]); i++) {
++		if (strcmp(bbk_abort_name, bbk_desktop_peers[i]) == 0) {
++			bbk_desktop_fault = os_atomic_load(&bbk_faults[i], relaxed) < 2 &&
++			    os_atomic_inc_orig(&bbk_faults[i], relaxed) < 2;
++			break;
++		}
++	}
++	const bool bbk_trace_ui_fault = bbk_desktop_fault || strcmp(bbk_abort_name, "backboardd") == 0 ||
+ 	    strcmp(bbk_abort_name, "tccd") == 0 || strcmp(bbk_abort_name, "SpringBoard") == 0 ||
+ 	    strcmp(bbk_abort_name, "pkd") == 0 || strcmp(bbk_abort_name, "splashboardd") == 0 ||
+@@ -2240,4 +2257,8 @@
+ 			lck_spin_unlock(&bbk_ui_lock);
+ 		}
++		if (strcmp(name, "SpringBoard") == 0) {
++			printf("A2 cpu: available=%u logical=%u max=%d\n",
++			    os_atomic_load(&processor_avail_count, relaxed), machine_info.logical_cpu, machine_info.max_cpus);
++		}
+ 		printf("M93 ui-exec: name=%s pid=%d main_tid=%llu exec_context_tid=%llu\n",
+ 		    name, pid, (unsigned long long)target_tid, (unsigned long long)thread_tid(current_thread()));
+--- a/bsd/uxkern/ux_exception.c
++++ b/bsd/uxkern/ux_exception.c
+@@ -177,7 +177,11 @@
+ 	if (ux_signal != 0) {
+ 		/* Report the Mach reason after stack-overflow signal selection. */
+-		if (ux_signal == SIGBUS && strcmp(proc_best_name(p), "backboardd") == 0) {
+-			printf("A2 ux-signal: pid=%d tid=%llu name=backboardd signal=%d exception=%d code=0x%llx subcode=0x%llx\n",
+-			    proc_pid(p), (unsigned long long)thread_tid(thread), ux_signal, exception,
++		const char *bbk_name = proc_best_name(p);
++		if ((ux_signal == SIGBUS || ux_signal == SIGSEGV) &&
++		    (strcmp(bbk_name, "backboardd") == 0 || strcmp(bbk_name, "iconservicesagent") == 0 ||
++		    strcmp(bbk_name, "Preferences") == 0 || strcmp(bbk_name, "KaleidoscopePoster") == 0 ||
++		    strcmp(bbk_name, "AegirPoster") == 0 || strcmp(bbk_name, "CollectionsPoster") == 0)) {
++			printf("A2 ux-signal: pid=%d tid=%llu name=%s signal=%d exception=%d code=0x%llx subcode=0x%llx\n",
++			    proc_pid(p), (unsigned long long)thread_tid(thread), bbk_name, ux_signal, exception,
+ 			    (unsigned long long)code, (unsigned long long)subcode);
+ 		}

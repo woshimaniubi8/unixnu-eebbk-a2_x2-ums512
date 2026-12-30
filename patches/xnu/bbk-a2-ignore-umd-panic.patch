@@ -1,13 +1,15 @@
 --- a/bsd/kern/kern_shutdown.c
 +++ b/bsd/kern/kern_shutdown.c
-@@ -180,6 +180,13 @@
+@@ -180,6 +180,15 @@
  	uint64_t startTime;
  
  	if ((howto & (RB_PANIC | RB_QUICK)) == (RB_PANIC | RB_QUICK)) {
 +		/* usermanagerd panics on this board because the Data volume has no
 +		 * first-boot user sessions.  Hand the failure back to the caller
 +		 * instead of halting the machine. */
-+		if (message && strncmp(message, "UserManagement", 14) == 0) {
++		/* usermanagerd and launchd report first-boot failures this way. */
++		if (message && (strncmp(message, "UserManagement", 14) == 0 ||
++		    strncmp(message, "boot task failure", 17) == 0)) {
 +			printf("bbk: ignoring userspace panic: %s\n", message);
 +			return EBUSY;
 +		}

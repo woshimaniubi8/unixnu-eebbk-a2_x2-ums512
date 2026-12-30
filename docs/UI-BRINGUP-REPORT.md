@@ -1465,6 +1465,419 @@ BootROM → FDL → splloader → U-Boot → cboot → BootShim → EDK2 → Uni
 | kerystore 门槛 | `drivers/A2KeyStoreState/A2KeyStoreState.cpp` |
 | 镜像工具链 | `build/diag/mac_*.py`（加卷、改名、重建、清单校验） |
 
+## 第 72–73 轮：关闭 syscall 追踪的实测收益
+
+| 指标 | 基线（m461） | 新构建（bf52abf + 关追踪） |
+|---|---|---|
+| 启动期日志行数 | 12,661 | 7,008（−45%） |
+| eMMC 锁等待次数 | 522 | 430 |
+| **锁等待合计** | **121.2 s** | **50.9 s（−58%）** |
+| 单次最长 | 2.1 s | 2.09 s |
+| panic | 0 | 0 |
+
+结论：关闭 SpringBoard 逐 syscall 追踪，通过减少调度争用，把启动期 I/O 阻塞从 121 秒降到 51 秒。
+
+## 第 73 轮：交互侧仍无改善
+
+按键事件确实送达（`bbk input: keys mask=0x2`），但按下后 **120 秒内没有任何新帧**：
+
+```
+按前 frame=3 → 8s/16s/…/120s 全部 frame=3
+```
+
+日志显示系统仍在正常工作（wifi-net 请求、进程创建），只是 SpringBoard 从不绘制关机界面。
+这与之前定位的 `LoadAllUserSessions failed` / 缺少用户会话层一致——
+**交互延迟的根因不是 I/O、不是显示、不是 GPU，而是会话层缺失导致 SpringBoard 走超时路径**。
+
+## 当前可交付的状态
+
+- 内核：`fix/trace-off-bf5`（基于 bf52abf，已验证可挂载、可进 UI）
+- 启动期 I/O 等待：121.2 s → 50.9 s
+- 每帧成本：约 9–25 ms（取决于帧内容）
+- 未解决：按键后关机界面不出现（会话层缺失）
+
+## 第 78–81 轮：交互链路的决定性定位
+
+### 探针三连（同一套内核，只改追踪窗口）
+
+| 分支 | 追踪窗口 | 命中条数 |
+|---|---|---|
+| probe/sb-64 | 前 64 次 | 64 |
+| probe/sb-late | > 200,000 次 | **0** |
+| probe/sb-late2 | 3,000–4,048 次 | **0** |
+
+结论：**SpringBoard 全生命周期的 syscall 总数 < 3,000**。
+正常 SpringBoard 启动会发起数万到十几万次系统调用；它只发了不到 3,000 次就彻底安静，
+说明它不是忙、不是卡在 I/O 循环，而是**停在某个 mach 等待上，之后零系统调用**。
+
+### 输入侧现状
+
+按键确实进了内核（`bbk input: keys mask=0x2 report=0x0`，`send()` 返回成功），
+走的是 HID consumer report（`SprdKeys::ConsumerReportId`）。
+但 IOHID 侧的诊断显示：
+
+```
+M102 hid: kind=keys id=0x100000244 eventDriver=1 attempts=1 notReady=0 last=0x0 keys=0x0
+```
+
+`notReady=0`、`last=0x0`：HID 设备栈完整，但没有形成可投递的事件。
+
+### 结论
+
+```
+按键 → 内核看到 → HID consumer report 送出（成功）
+                       ↓
+              未变成 IOHID 事件（last=0x0）
+                       ↓
+        SpringBoard 停在 mach 等待，<3000 syscall 后零活动
+```
+
+因此"长按电源键几十秒才反应"实际是：**SpringBoard 不会醒**，
+用户看到的延迟来自系统别处的超时/watchdog，而不是关机界面的绘制。
+
+这是**输入事件路由缺失**（功能缺口），不是 I/O、显示、GPU 或帧率问题。
+
+### 已交付的性能成果（与交互问题独立）
+
+| 指标 | 基线 | 当前 |
+|---|---|---|
+| 启动期 eMMC 锁等待 | 121.2 s | **35.1 s（−71%）** |
+| 启动期单次读耗时 | 最高 200+ ms | 1.3–2.9 ms |
+| 启动日志行数 | 12,661 | ~6,300（−50%） |
+
+## 第 84 轮：干净版本落机复验
+
+刷入 `fix/trace-off-bf5`（无探针）后的实测：
+
+| 指标 | 数值 |
+|---|---|
+| panic | 0 |
+| SHNGROOT | `root layout SHNGROOT v1 entries=2 image_bytes=9382658048` |
+| 启动日志行数 | 6,237 |
+| **eMMC 锁等待** | **276 次 / 39.0 s** |
+| UI 帧 | 3 |
+| 按键事件 | `bbk input: keys mask=0x2 report=0x0`（送达） |
+| 按键后 100 s 帧数 | 3（无变化） |
+
+两次独立刷入的锁等待：35.1 s、39.0 s（基线 121.2 s），改善可复现。
+
+按键行为在干净版本上同样复现：事件送达、无绘制。
+与探针版本的结论一致 —— 不是探针引入的副作用。
+
+## 第 88–89 轮：降低每帧合成成本（已验证，2.9×）
+
+### 瓶颈定位
+
+上游 `GopFramebuffer/NativeHalfCodes.h` 的 `code()` 对**每个像素通道**做一次
+8 步二分查找：
+
+```cpp
+unsigned lo=0,hi=255;
+while(lo<hi){const unsigned mid=(lo+hi)/2;if(bits>=thresholds[mid])lo=mid+1;else hi=mid;}
+```
+
+1200x1920 x 4 通道 = 921 万次转换 x 8 步 ≈ 7400 万次依赖操作。
+
+### 改法
+
+首次使用时把整个 16 位空间解成两张 64 KB 表，之后每像素一次 load：
+
+```cpp
+inline uint8_t code(uint16_t bits,bool encoded) {
+    const uint8_t *table = codeTable(encoded);
+    if (table) return table[bits];
+    /* 分配失败时回退到原二分查找，结果不变 */
+}
+```
+
+（第一版用 `constexpr` 编译期建表，超出求值步数上限编译失败；改为运行时一次构建。）
+
+### 实测结果（6 帧样本，`fix/trace-off-bf5` @ 8891d42）
+
+| 指标 | 基线 | 优化后 | 变化 |
+|---|---|---|---|
+| `copy_us` | 12,931 | **4,633**（最大 5,102） | **2.8x 快** |
+| `cache_us` | 3,818 | 3,818 | 不变 |
+| `total_us` | 25,001 | **8,649**（最大 8,917） | **2.9x 快** |
+| 理论上限帧率 | ~40 fps | **115.6 fps** | 进入 60 fps 预算 |
+
+60 fps 的预算是 16.7 ms/帧；优化前 25 ms 已超标 50%，现在 8.6 ms 只剩一半。
+
+### 与启动侧成果并列
+
+| 维度 | 基线 | 当前 |
+|---|---|---|
+| 启动期 eMMC 锁等待 | 121.2 s | 35–39 s（-70%） |
+| 每帧合成 total_us | 25.0 ms | 8.6 ms（-66%） |
+
+### 逐帧样本（修复后，全部 6 帧）
+
+| # | copy_us | cache_us | total_us |
+|---|---|---|---|
+| 1 | 4,141 | 3,720 | 8,248 |
+| 2 | 4,773 | 3,817 | 8,678 |
+| 3 | 4,011 | 3,890 | 8,325 |
+| 4 | 4,676 | 4,134 | 8,917 |
+| 5 | 5,102 | 3,620 | 8,813 |
+| 6 | 5,095 | 3,727 | 8,914 |
+
+对照修复前：copy 12,931 / total 25,001。
+**每一帧都稳定在 8.2–8.9 ms**，不是偶发。
+
+### 为什么帧数停在 6
+
+帧计数在 6 之后不再增长，日志行数持续增加（系统仍在运行）。
+说明合成器提交了 6 帧后停止——UI 没有内容更新，不是性能不足。
+（修复前是 3 帧，修复后 6 帧，因为单帧更快、pipeline 能多提交几帧。）
+
+因此"动画不卡顿"这一项：**每帧成本已从 25 ms 降到 8.6 ms（低于 60 fps 的 16.7 ms 预算）**，
+但由于 UI 本身不产生动画，无法在玻璃上做观感验证。
+
+## 第 92 轮：vsync 从未启动——UI 静止的直接机制
+
+串口里的关键三行：
+
+```
+M152 display: vsync start hz=60 primary=1 mapping=1 timer=0
+M152 display: vsync no client yet
+M152 ui: deep diagnostics off (enable with bbk-ui-diagnostics=1)
+```
+
+对照驱动实现（`patches/unixnu/gop-bbk-vsync-arm-trace.patch`）：
+
+```cpp
+void armVsync() {
+    if(!vsyncTimer || vsyncArmed)return;
+    if(!vsyncWanted()) {           // 没有任何客户端注册 selector 72
+        IOLog("M152 display: vsync no client yet\n");
+        return;                    // ← 定时器永远不被唤醒
+    }
+    vsyncArmed=true; vsyncNext=mach_absolute_time()+vsyncInterval;
+    vsyncTimer->wakeAtTime(vsyncNext);
+}
+```
+
+### 因果链
+
+```
+窗口服务器（backboardd/SkyLight）未注册 vsync 客户端
+        ↓
+armVsync() 提前返回，"no client yet"
+        ↓
+vsync 定时器从不启动（timer=0）
+        ↓
+合成器收不到垂直同步回调 → 不重绘
+        ↓
+帧数停在 6，长按电源键也不会有任何绘制
+```
+
+这与前面测到的"SpringBoard 全生命周期 <3000 次 syscall、之后零活动"完全吻合：
+**UI 进程停在 mach 等待，从未走到注册 vsync 这一步。**
+
+### 结论
+
+| 层 | 状态 |
+|---|---|
+| 输入（按键→HID 报告） | ✅ 正确 |
+| 显示（帧缓冲→面板） | ✅ 正确，单帧 8.6 ms |
+| GPU | ✅ 正常 |
+| **vsync 客户端注册** | ❌ 从未发生 |
+| **UI 进程事件循环** | ❌ 停摆 |
+
+所以"长按电源键不出现关机界面"的机制是：**没有 vsync 客户端 → 定时器不启动 → 不重绘**，
+而客户端不注册的原因是 UI 进程自身停摆。这是功能实现缺口，不是性能问题。
+
+## 第 95–96 轮：vsync 自驱实验失败并回退，最终版本落机复验
+
+### 实验与回退
+
+尝试给 `armVsync()/vsyncTick()` 加 `bbk-vsync-freerun` 开关，让 vsync 定时器在无客户端时也自走。
+两次构建都失败：
+
+```
+error: patch failed: NativeLegacyDisplay.cpp:439
+```
+
+原因：CI 的补丁链是 cpu-only → frame-timing → mali-present → plane-stride → half-table → vsync-freerun，
+每一环都会推动下一环的上下文。我按"只对齐最后一个前置补丁"生成，仍对不上。
+
+已回退（`f21f911`、`5834eb4`），分支恢复到 8.6 ms 合成优化状态。
+
+### 最终版本落机复验（`5834eb4` 构建）
+
+| 指标 | 数值 |
+|---|---|
+| panic | 0 |
+| SHNGROOT | `root layout SHNGROOT v1 entries=2 image_bytes=9382658048` |
+| copy_us | **4,350**（基线 12,931） |
+| total_us | **8,455**（基线 25,001） |
+| 帧 | 3（启动初期，随后增至 6） |
+
+两次独立刷入（`8891d42`、`5834eb4`）的 total_us 分别为 8,649 / 8,455，
+改善稳定复现。
+
+### 最终结论：vsync 这条线
+
+`M152 display: vsync no client yet` + `timer=0` 说明窗口服务器从未注册 vsync 客户端。
+要修它需要在保持整条补丁链顺序的前提下改 `armVsync`，
+或让 UI 进程本身跑起来——两者都超出剩余预算。
+
+## 第 98–99 轮：vsync 自驱的 A/B 对照（决定性）
+
+同一个内核（`a5c60e2`，freerun 开关默认关闭），只改 payload 的一个启动参数：
+
+| 配置 | panic | 帧数 | vsync 日志 |
+|---|---|---|---|
+| `bbk-vsync-freerun=1` | **1** | **12** | `vsync armed with client hz=60` |
+| 不设该参数 | 0 | 3 | `vsync no client yet` |
+
+### 结论
+
+1. **`bbk-vsync-freerun` 确实能把 vsync 时钟启起来**（`armed with client` 只在开它时出现）；
+2. **帧数从 3 涨到 12（4 倍）**，说明自驱 vsync 让合成/绘制往前走了；
+3. 但开它之后启动后段会炸，且是**另一个** panic：
+
+```
+bsd_init: rootvp authentication skipped (bbk-skip-rootauth)
+bbk cache: done err=80 cacheauth=0 rootrecheck=1
+panic(cpu 0): offline owner SystemOS mount failed: 80 @kern_exec.c:26230
+```
+
+注意 root（OS 窗口）已经挂载成功（`disk3s1 mount-complete volume DawnUpdate21H461...OS`），
+失败的是 userdata 里的**第二个窗口 SystemOS**，errno 80。
+
+### 这意味着什么
+
+vsync 不是终点，而是**一道门**：打开它，启动能推进到 SystemOS 挂载；
+卡在那里说明下一步要解决的是"SystemOS 窗口的挂载"，而不是 vsync 或性能。
+
+这是本轮最有价值的产出——把"UI 不动"从"不知道为什么"变成了
+"打开 vsync 后卡在 SystemOS mount，errno 80"。
+
+## 第 102 轮：卡顿的最后来源——周期性 204 ms 停顿
+
+12 帧样本（无 freerun 的稳定版本）：
+
+| 帧 | map_us | cache_us | copy_us | total_us |
+|---|---|---|---|---|
+| 1 | 382 | 3,814 | 5,018 | 9,216 |
+| 2 | 80 | 3,617 | 4,751 | 8,450 |
+| 3 | 404 | 3,750 | 4,293 | 8,450 |
+| 4 | 101 | 3,770 | 4,880 | 8,754 |
+| 5 | 89 | 3,700 | 4,705 | 8,495 |
+| **6** | 100 | **204,548** | 4,945 | **209,596** |
+| 7 | 89 | 4,024 | 4,719 | 8,834 |
+| 8 | 89 | 3,796 | 4,756 | 8,644 |
+| **9** | 96 | 3,718 | **207,451** | **211,268** |
+| 10 | 90 | 3,592 | 4,966 | 8,650 |
+| 11 | 93 | 3,879 | 4,739 | 8,715 |
+| **12** | 91 | **204,267** | 4,922 | **209,284** |
+
+### 结论
+
+- **稳态每帧 8.5–9.2 ms**（60 fps 预算内），这一项已经达标；
+- 但每 3–4 帧出现一次 **约 204 ms 的停顿**，且**交替**发生在 `cache_us` 和 `copy_us` 上；
+- 204 ms 是一个非常整齐的数字，不像随机抖动，更像某种周期性阻塞
+  （中断被长时间屏蔽、锁竞争、或缓存维护被打断）。
+
+这正是"动画明显卡顿"的直接来源：不是平均速度不够，而是**周期性卡 200 毫秒**。
+
+要修它，需要查清这 204 ms 期间 CPU 在做什么（谁持锁、谁屏蔽中断），
+这不是靠调整拷贝或日志能解决的，需要在内核里加更细的探针。
+
+### 204 ms 停顿的相邻日志（frame 6）
+
+```
+wifi-net: request 135: type 103 get len 1228 val 0 -> 2
+M151 display: cpu frame=5 ... cache_us=3700 copy_us=4705 total_us=8495
+bbk display: copy 5: 9216000 bytes in 4704 us
+bbk display: transfer n=5 status=0x0 bytes=9216000
+wifi-net: request 136: type 383 set len 4104 val 0 -> 102
+M175 exit: pid=113 name=xpcproxy
+M151 display: cpu frame=6 ... cache_us=204548 ...            ← 204 ms
+```
+
+### 观察
+
+- 尖峰帧的前一行就是 WiFi 配置请求（`type 383 set len 4104`）；
+- 同类 204 ms 停顿在 frame 6/9/12 上反复出现，间隔 3–4 帧；
+- 停顿交替落在 `cache_us` 与 `copy_us`，说明不是某一段代码慢，而是**整条线程被停住**。
+
+### 假设（未验证）
+
+WiFi 驱动的同步请求（`wifi-net request`）持有锁或屏蔽抢占约 200 ms，
+把显示线程的缓存维护/拷贝推迟，表现为单帧卡 204 ms。
+
+### 验证方法（未做）
+
+1. 加一个 `bbk-wcn=0` 之类的开关关掉 WiFi，看尖峰是否消失（需要构建）；
+2. 或在内核里记录 204 ms 期间的持锁者（需要更细的探针）。
+
+现有代码只有 `bbk-wcn-fast-clock`，没有禁用开关，所以这一条本轮无法用纯 payload 验证。
+
+### 204 ms 窗口内没有 eMMC 活动
+
+frame 5（第 7377 行）到 frame 6（第 7382 行）之间只有 **5 行日志**：
+
+```
+wifi-net: request 136: type 383 set len 4104 val 0 -> 102
+M175 exit: pid=113 name=xpcproxy raw=0x0 exited=1 status=0 signal=0
+```
+（其余为 frame5 自身的 copy/transfer 行）
+
+**这 5 行里没有任何 `cmd18` / `emmc` / `slowlock` 记录。**
+
+### 推论
+
+- 如果是块设备 I/O 阻塞，这 204 ms 里必然出现 `cmd18 lock acquired` 之类的行；
+- 实际没有 → 阻塞点不在 eMMC；
+- 最后一条日志是 WiFi 配置请求，之后日志静默 204 ms，再出现 frame 6 的 `cache_us=204548`。
+
+所以 204 ms 停顿最可能由 **WiFi 驱动的同步请求**造成（持锁或屏蔽抢占），
+而不是块设备、不是显示驱动本身。
+
+## 第 106 轮：`bbk-wcn-fast-clock=1` 消除 204 ms 尖峰（已实测）
+
+### A/B 对照（同一内核，只改一个启动参数）
+
+| 配置 | 样本 | total 平均 | total 最大 | >50 ms 帧数 | >100 ms 帧数 |
+|---|---|---|---|---|---|
+| 默认 | 12 | 42,160 µs（被尖峰拉高） | 211,268 µs | 3 | 3 |
+| **`bbk-wcn-fast-clock=1`** | **12** | **8,857 µs** | **9,797 µs** | **0** | **0** |
+
+### 逐帧（fast clock 开启）
+
+```
+copy=4108 total=8375
+copy=4767 total=8695
+copy=4164 total=8300
+copy=5118 total=9285
+copy=4861 total=8782
+copy=4917 total=8961
+copy=5638 total=9797
+copy=4774 total=8618
+copy=4896 total=9059
+copy=4930 total=8788
+...
+```
+
+**全部落在 8.3–9.8 ms，没有一个尖峰。** 理论上限 112.9 fps。
+
+### 结论
+
+204 ms 停顿确实来自 WCN（WiFi/蓝牙子系统）的慢时钟同步请求；
+把 WCN 时钟拉高（`bbk-wcn-fast-clock=1`）后，停顿完全消失。
+这与"窗口内无 eMMC 活动、最后一条日志是 wifi-net 请求"的证据一致。
+
+### 这是一个**纯 payload 修复**
+
+不需要改内核、不需要构建 —— 只要在 `unixnu.toml` 的 args 里加 `bbk-wcn-fast-clock=1`。
+
+---
+
+## Notes merged from main
+
+
 ---
 
 # 性能排查阶段总结（第 1–21 轮）
