@@ -238,7 +238,7 @@ def prepare(path, remove_job=False):
     after=recount_patch(after)
     verified_cache(after,not remove_job)
     if array(after,'original_sha')!=array(before,'original_sha'):raise ValueError('Original OS cache pin changed')
-    path.write_text(after,newline='\n')
+    with open(path, 'w', newline='\n') as _f: _f.write(after)
     subprocess.run(['git','apply','--numstat',str(path.resolve())],cwd=ROOT,check=True,capture_output=True)
     return dict(already_configured=False,original_system_jobs_preserved=len(baseline['LaunchDaemons']),
         job_path=JOB_PATH,before_sha256=hashlib.sha256(raw).hexdigest(),after_sha256=hashlib.sha256(modified).hexdigest(),

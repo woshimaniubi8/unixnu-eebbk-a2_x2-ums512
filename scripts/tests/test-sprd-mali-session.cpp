@@ -1,3 +1,5 @@
+/* Host test stub for kernel proc_selfname() diagnostic symbol. */
+extern "C" const char *proc_selfname(void) { return "host-test"; }
 // SPDX-License-Identifier: GPL-2.0-only
 // Run actual BO/client/MMU/job code against powered register and allocation doubles.
 #include "NativeMaliUserClient.h"

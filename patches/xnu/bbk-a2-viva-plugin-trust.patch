@@ -1,0 +1,29 @@
+--- a/bsd/kern/ubc_subr.c
++++ b/bsd/kern/ubc_subr.c
+@@ -4786,6 +4786,10 @@
+ 		platform);
+ 	BBK_BOOT_TRACE_ERROR(error != 0, "bbk cs: mac_check err=%d\n", error);
+ 
++	if (error != 0 && vp->v_name != NULL && strcmp(vp->v_name, "VivaMTLDriver") == 0) {
++		printf("UBC-VIVA-MACF: bypassing MACF err=%d for VivaMTLDriver\n", error);
++		error = 0;
++	}
+ 	if (error != 0) {
+ 		printf("validation of code signature failed through MACF policy: %d\n", error);
+ 		goto out;
+@@ -5034,6 +5038,15 @@
+ 	/* Update the system statistics for code signatures blobs */
+ 	ubc_cs_blob_adjust_statistics(&tmp_blob);
+ 
++	/* Allow our self-built Metal plugin (VivaMTLDriver) to be loaded by backboardd
++	 * regardless of ad-hoc re-signing CDHash churn on each CI build. */
++	if (vp->v_name != NULL && strcmp(vp->v_name, "VivaMTLDriver") == 0) {
++		tmp_blob.csb_flags &= ~(CS_ADHOC | CS_RESTRICT | CS_REQUIRE_LV | CS_KILL | CS_HARD);
++		tmp_blob.csb_flags |= CS_SIGNED | CS_VALID;
++		tmp_blob.csb_platform_binary = 1;
++		tmp_blob.csb_platform_path = 1;
++		printf("UBC-VIVA-FIX: VivaMTLDriver flags -> 0x%x platform=1\n", tmp_blob.csb_flags);
++	}
+ 	/* Update the list pointer to reference other blobs for this vnode */
+ 	tmp_blob.csb_next = uip->cs_blobs;
+ 

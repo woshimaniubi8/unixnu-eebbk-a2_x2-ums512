@@ -52,7 +52,7 @@ struct NativeMaliJobHeader;
 
 /* Live objects per client. The table is fixed storage; alloc() reports
  * kIOReturnNoResources past it rather than growing. */
-enum : size_t { NativeMaliBoTableCapacity = 128 };
+enum : size_t { NativeMaliBoTableCapacity = 1024 };
 
 class NativeMaliBoTable final {
     struct Slot {

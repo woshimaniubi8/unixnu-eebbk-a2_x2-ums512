@@ -223,7 +223,7 @@ public:
             stop(provider);
             return false;
         }
-        uint32_t coreMHz=26;
+        uint32_t coreMHz=384;
         PE_parse_boot_argn("bbk-mali-clock",&coreMHz,sizeof(coreMHz));
         SprdMali::ClockProfile profile;
         const bool knownProfile=SprdMali::clockProfile(coreMHz,profile);

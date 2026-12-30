@@ -13,7 +13,7 @@
 #include <time.h>
 #include <stdio.h>
 
-#define NM_BOS 128
+#define NM_BOS 1024
 #define NM_SYNCS 256
 #define NM_MAX_ARRAY 4096
 #define NM_SECOND UINT64_C(1000000000)

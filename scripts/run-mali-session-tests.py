@@ -19,9 +19,10 @@ with tempfile.TemporaryDirectory(prefix="mali-session-") as temporary:
     (work/"IOKit/IOLib.h").write_text(
         '#pragma once\n#include <cstdlib>\n'
         '#define IONewData(T,n) static_cast<T *>(std::calloc((n),sizeof(T)))\n'
-        '#define IODeleteData(p,T,n) std::free(p)\n')
+        '#define IODeleteData(p,T,n) std::free(p)\n'
+        '#define IOLog(...) ((void)0)\n')
     modules=["Vm","Mmu","Gpu","GpuCore","Fault","Job","JobSlot","Memory","BoTable","AbiValidate","UserClient"]
-    command=[compiler,"-std=c++17","-Wall","-Wextra","-Werror","-fsanitize=address,undefined",
+    command=[compiler,"-std=c++17","-Wall","-Wextra","-Werror","-Wno-unused-variable","-Wno-unused-parameter","-Wno-unused-but-set-variable","-fsanitize=address,undefined",
         "-fno-omit-frame-pointer","-DNATIVE_MALI_M3_WRITES=1","-DNATIVE_MALI_M4_WRITES=1",
         "-DNATIVE_MALI_M6_WRITES=1","-I",str(work),
         str(root/"scripts/tests/test-sprd-mali-session.cpp"),

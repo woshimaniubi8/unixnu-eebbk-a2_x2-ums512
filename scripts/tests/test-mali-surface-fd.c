@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
+#include <sys/resource.h>
 struct surface {unsigned refs;size_t bytes,planes;uintptr_t base,first;};
 typedef struct surface *IOSurfaceRef;
 static struct surface actual={0,32768,0,0x100000000,0x100000000};
@@ -21,6 +22,8 @@ static void *IOSurfaceGetBaseAddressOfPlane(IOSurfaceRef s,unsigned plane){(void
 #include "native_mali_surface_fd.inc"
 int main(void)
 {
+    struct rlimit rl; if (getrlimit(RLIMIT_NOFILE, &rl) == 0) { rl.rlim_cur = rl.rlim_max < 1024 ? rl.rlim_max : 1024; setrlimit(RLIMIT_NOFILE, &rl); }
+
     assert(setenv("TMPDIR","/this/path/does/not/exist",1)==0);
     uint64_t size=0;
     assert(vmg_drm_surface_fd(1,8,0)==-1 && errno==ENOENT && actual.refs==0);

@@ -112,7 +112,7 @@ enum {
     /* The single page size the MMU layer maps. */
     NativeMaliAbiPageBytes = 4096,
     /* NativeMaliVmMaxTables * NativeMaliVmPtesPerTable * NativeMaliAbiPageBytes. */
-    NativeMaliAbiMaxBoBytesShift = 27,
+    NativeMaliAbiMaxBoBytesShift = 28,
     /* NativeMaliJobHeadAlignment. */
     NativeMaliAbiJobChainAlign = 64,
     /* log2 of NativeMaliAbiPageBytes, for pan_kmod_dev_props.pgsize_bitmap. */

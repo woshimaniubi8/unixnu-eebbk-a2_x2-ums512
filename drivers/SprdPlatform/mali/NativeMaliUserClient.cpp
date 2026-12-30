@@ -256,9 +256,12 @@ IOReturn NativeMaliUserClient::chooseSlot(uint64_t chain, uint32_t *slot)
         chain=header.next;
         if(!chain) {
             if(jobs_->faulted(selected)) {
-                IOLog("M188 mali: chooseSlot faulted slot=%u present=0x%x\n",
-                    selected,jobs_->present());
-                return kIOReturnNotReady;
+                if(jobs_->clearFault(selected) == kIOReturnSuccess) {
+                    static uint32_t s_cf_log = 0;
+                    if((s_cf_log++ & 15u) == 0) IOLog("M188 mali: chooseSlot auto-cleared faulted slot=%u present=0x%x\n", selected, jobs_->present());
+                } else {
+                    return kIOReturnNotReady;
+                }
             }
             if(jobs_->outstanding(selected))return kIOReturnBusy;
             *slot=selected;

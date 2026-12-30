@@ -238,6 +238,13 @@ def main():
     for path in sorted(bundle.rglob('*')):
         if path.is_dir():continue
         files.append(('addons/VivaMTLDriver.bundle/'+path.relative_to(bundle).as_posix(),0o755 if path.name=='VivaMTLDriver' else 0o644,read(path)))
+    # Include PNG wallpaper overlay files so native_gpu_addon_prepare can bind-mount
+    # them over the default .HEIC wallpaper directory (no HEVC decoder on this board).
+    wallpaper_src = ROOT / 'resources/wallpaper'
+    if wallpaper_src.is_dir():
+        for wp_file in sorted(wallpaper_src.iterdir()):
+            if wp_file.is_file() and not wp_file.name.startswith('.'):
+                files.append(('wallpaper/' + wp_file.name, 0o644, wp_file.read_bytes()))
     cache=module('owner_metal_cache',ROOT/'scripts/prepare-mali-metal-launchd.py')
     packed_cache,raw_cache,_=cache.verified_cache(
         (ROOT/'patches/xnu/bbk-a2-splashboard-prewarm.patch').read_text(),

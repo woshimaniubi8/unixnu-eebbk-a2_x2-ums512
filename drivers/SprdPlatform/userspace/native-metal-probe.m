@@ -53,6 +53,7 @@ static int completed(id<MTLCommandBuffer> cb)
 }
 #include "native-metal-surface-bridge.inc"
 #include "native-metal-surface.inc"
+#include "native-metal-la08-import.inc"
 int main(int argc,char **argv) {
     static const char started[]="nm metal: main enter\n";
     (void)write(2,started,sizeof(started)-1);
@@ -65,8 +66,10 @@ int main(int argc,char **argv) {
     if(samplingError){fprintf(stderr,"nm metal: diagnostic thread error=%d\n",samplingError);return 70;}
     pthread_detach(sampler);
     int childMode=argc==5 && strcmp(argv[1],"--surface-child")==0;
-    if(argc!=3 && !childMode){fprintf(stderr,"usage: native-metal-probe BUNDLE SHADERS.metallib\n");return 64;}
-    const char *bundleArgument=argv[childMode?3:1],*shaderArgument=argv[childMode?4:2];
+    int la08Mode=argc==3 && strcmp(argv[1],"--surface-la08-import")==0;
+    if(argc!=3 && !childMode){fprintf(stderr,"usage: native-metal-probe BUNDLE SHADERS.metallib\n       native-metal-probe --surface-la08-import BUNDLE\n");return 64;}
+    const char *bundleArgument=argv[la08Mode?2:childMode?3:1];
+    const char *shaderArgument=la08Mode?NULL:argv[childMode?4:2];
     uint32_t expectedSurface=0;
     if(childMode){
         char *end=NULL;errno=0;unsigned long id=strtoul(argv[2],&end,10);
@@ -95,6 +98,7 @@ int main(int argc,char **argv) {
     id<MTLDevice> device=cls?[[cls alloc] initWithDriver:"panfrost"]:nil;
     if(!device){fprintf(stderr,"nm metal: real Panfrost device init failed\n");return 3;}
     printf("nm metal: device=%s backend=%s\n",device.name.UTF8String,backend());
+    if(la08Mode)return surfaceLA08ImportQualification(device,counters);
     printf("nm metal: metallib load begin\n");
     id<MTLLibrary> lib=[device newLibraryWithURL:[NSURL fileURLWithPath:@(shaderArgument)] error:&error];
     if(!lib){fprintf(stderr,"nm metal: metallib %s\n",error.description.UTF8String);return 4;}

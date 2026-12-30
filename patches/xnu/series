@@ -227,3 +227,6 @@ bbk-a2-bcm2837-reset-evidence.patch
 
 # PSCI starts UMS512 secondary CPUs at EL2; XNU requires EL1.
 bbk-a2-bcm2837-secondary-el.patch
+
+# Trust our self-built VivaMTLDriver Metal bundle (ad-hoc re-signed per build).
+bbk-a2-viva-plugin-trust.patch
