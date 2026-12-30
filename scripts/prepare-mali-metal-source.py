@@ -103,6 +103,9 @@ def prepare(root):
         '                               PAN_KMOD_BO_FLAG_NO_MMAP;',
         '   props->supported_bo_flags = PAN_KMOD_BO_FLAG_EXECUTABLE |\n'
         '                               PAN_KMOD_BO_FLAG_NO_MMAP;',1)])
+    edit('mesa/src/src/gallium/drivers/panfrost/pan_screen.h',[
+        ('void (*prepare_shader)(struct panfrost_compiled_shader *,',
+         'bool (*prepare_shader)(struct panfrost_compiled_shader *,',1)])
     edit('mesa/src/src/gallium/drivers/panfrost/pan_helpers.c', [
         ('uint64_t\npanfrost_get_index_buffer_bounded(struct panfrost_batch *batch,\n                                  const struct pipe_draw_info *info,\n                                  const struct pipe_draw_start_count_bias *draw,\n                                  unsigned *min_index, unsigned *max_index)\n', 'void\npanfrost_get_index_bounds(struct panfrost_context *ctx,\n                          const struct pipe_draw_info *info,\n                          const struct pipe_draw_start_count_bias *draw,\n                          unsigned *min_index, unsigned *max_index)\n', 1),
         ('   struct panfrost_resource *rsrc = pan_resource(info->index.resource);\n   struct panfrost_context *ctx = batch->ctx;\n', '   struct panfrost_resource *rsrc = pan_resource(info->index.resource);\n', 1),
